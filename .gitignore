@@ -1,0 +1,17 @@
+# Local Python runtimes and dependencies
+.venv/
+.python/
+
+# Models, imports, saved runs, attention arrays, database and server state
+.lattice/
+
+# Model weights placed outside the default data directory
+*.gguf
+*.safetensors
+
+# Generated development files
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+.DS_Store
