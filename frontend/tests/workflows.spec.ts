@@ -6,10 +6,10 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name: string) =>
   `${root}/frontend/.test-data/fixtures/fixture-${name}`;
 const gguf =
-  process.env.LATTICE_E2E_GGUF ||
-  `${root}/.lattice/models/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf`;
+  process.env.DIHEDRA_E2E_GGUF ||
+  `${root}/.dihedra/models/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf`;
 const hf =
-  process.env.LATTICE_E2E_HF || `${root}/.lattice/models/Qwen2.5-0.5B-Instruct`;
+  process.env.DIHEDRA_E2E_HF || `${root}/.dihedra/models/Qwen2.5-0.5B-Instruct`;
 async function openPath(page: Page, path: string) {
   await page.locator("#open-model").click();
   await page.locator("#model-path").fill(path);
@@ -111,7 +111,7 @@ test("preserves real GGUF Metal inference, attention, history, downloads and res
 }) => {
   test.skip(
     !existsSync(gguf),
-    "Set LATTICE_E2E_GGUF to a local trained Qwen GGUF.",
+    "Set DIHEDRA_E2E_GGUF to a local trained Qwen GGUF.",
   );
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -269,7 +269,7 @@ test("preserves Safetensors CPU inference, activation capture and eager attentio
 }) => {
   test.skip(
     !existsSync(`${hf}/model.safetensors`),
-    "Set LATTICE_E2E_HF to a local trained Qwen folder.",
+    "Set DIHEDRA_E2E_HF to a local trained Qwen folder.",
   );
   await page.goto("/");
   await openPath(page, hf);

@@ -12,7 +12,7 @@ export function usePalette() {
   return revision;
 }
 export function palette() {
-  const root = document.getElementById("lattice-app")!;
+  const root = document.getElementById("dihedra-app")!;
   const style = getComputedStyle(root);
   const rgb = (css: string) => {
     const span = document.createElement("span");

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import { canonical } from "../api";
 
 export function ErrorMessage({
@@ -65,7 +65,7 @@ export function Blocks({ trace = false }: { trace?: boolean }) {
     return () => observer.disconnect();
   }, [trace]);
   const { model, tensors, tensor, layer, setLayer, chooseTensor } =
-    useLattice();
+    useDihedra();
   const groups: (number | null)[] = [...(model?.layers || [])];
   if (!trace && tensors.some((t) => t.layer === null)) groups.push(null);
   return (

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message, n, val } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type { Analysis, TensorPage } from "../types";
 import { ErrorMessage } from "./common";
 
@@ -15,7 +15,7 @@ export function Query() {
     setView,
     chooseTensor,
     scanRevision,
-  } = useLattice();
+  } = useDihedra();
   const [filters, setFilters] = useState(emptyFilters),
     [page, setPage] = useState(0);
   const [catalog, setCatalog] = useState<TensorPage | null>(null),

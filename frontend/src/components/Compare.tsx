@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, message, n, signed, val } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type { Comparison, TensorPage } from "../types";
 import { ErrorMessage, NumberField } from "./common";
 import { MatrixCanvas } from "./Canvas";
 
 export function Compare() {
-  const { models, model, tensor, region, view, notify } = useLattice();
+  const { models, model, tensor, region, view, notify } = useDihedra();
   const [other, setOther] = useState(""),
     [result, setResult] = useState<Comparison | null>(null),
     [error, setError] = useState("");

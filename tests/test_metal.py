@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_api import wait
 
-from lattice import native_gguf
-from lattice.app import create_app
+from dihedra import native_gguf
+from dihedra.app import create_app
 
 
 def native_request(tiny_gguf, device):
@@ -59,8 +59,8 @@ def test_context_failure_falls_back_without_claiming_gpu(monkeypatch, tiny_gguf)
 
 
 @pytest.mark.skipif(
-    os.environ.get("LATTICE_TEST_METAL") != "1",
-    reason="Set LATTICE_TEST_METAL=1 on an Apple Silicon Mac with GPU access.",
+    os.environ.get("DIHEDRA_TEST_METAL") != "1",
+    reason="Set DIHEDRA_TEST_METAL=1 on an Apple Silicon Mac with GPU access.",
 )
 def test_real_metal_attention_device_switching_and_capture_parity(tmp_path, tiny_gguf):
     path, _ = tiny_gguf

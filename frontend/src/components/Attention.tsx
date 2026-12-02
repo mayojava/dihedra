@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, message } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type {
   AttentionManifest,
   AttentionMatrix,
@@ -25,7 +25,7 @@ export function Attention() {
     view,
     setView,
     attentionTarget,
-  } = useLattice();
+  } = useDihedra();
   const runId = runs.run?.id;
   const [stored, setStored] = useState<{
     run: string;

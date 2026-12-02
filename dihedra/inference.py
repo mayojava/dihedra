@@ -495,17 +495,15 @@ class InferenceManager:
 
         if not model["inference_ready"]:
             raise ValueError(" ".join(model["inference_reasons"]))
-        import os
+        from .config import env
 
         gguf = model.get("format") == "gguf"
         limit_variable = (
-            "LATTICE_MAX_GGUF_PARAMETERS"
+            "DIHEDRA_MAX_GGUF_PARAMETERS"
             if gguf
-            else "LATTICE_MAX_INFERENCE_PARAMETERS"
+            else "DIHEDRA_MAX_INFERENCE_PARAMETERS"
         )
-        maximum = int(
-            os.environ.get(limit_variable, "16000000000" if gguf else "2000000000")
-        )
+        maximum = int(env(limit_variable, "16000000000" if gguf else "2000000000"))
         if model["parameters"] > maximum:
             raise ValueError(
                 f"This model exceeds the configured {maximum:,}-parameter inference limit. Inspection is available. Set {limit_variable} to raise the limit for your hardware."

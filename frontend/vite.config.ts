@@ -5,7 +5,7 @@ const target = "http://127.0.0.1:7777";
 export default defineConfig({
   plugins: [react()],
   base: "/static/",
-  build: { outDir: "../lattice/static", emptyOutDir: true },
+  build: { outDir: "../dihedra/static", emptyOutDir: true },
   server: {
     host: "127.0.0.1",
     strictPort: true,

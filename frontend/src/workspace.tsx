@@ -32,7 +32,11 @@ function saved(): {
   guided?: boolean;
 } {
   try {
-    return JSON.parse(localStorage.getItem("lattice.selection") || "{}");
+    return JSON.parse(
+      localStorage.getItem("dihedra.selection") ||
+        localStorage.getItem("lattice.selection") ||
+        "{}",
+    );
   } catch {
     return {};
   }
@@ -202,7 +206,7 @@ function useWorkspaceState() {
     if (!booted) return;
     try {
       localStorage.setItem(
-        "lattice.selection",
+        "dihedra.selection",
         JSON.stringify({
           model: model?.id,
           tensor: tensor?.id,
@@ -274,7 +278,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     <Context.Provider value={useWorkspaceState()}>{children}</Context.Provider>
   );
 }
-export function useLattice() {
+export function useDihedra() {
   const value = useContext(Context);
   if (!value) throw Error("Missing workspace provider");
   return value;

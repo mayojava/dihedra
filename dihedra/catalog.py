@@ -75,7 +75,7 @@ class Catalog:
     def register(self, raw_path: str):
         path = Path(raw_path).expanduser().resolve()
         if not path.exists():
-            raise ModelError("Path does not exist on the computer running Lattice.")
+            raise ModelError("Path does not exist on the computer running Dihedra.")
         if path.is_file() and path.suffix.lower() == ".gguf":
             return self.register_gguf(path)
         if path.is_dir() and not list(path.glob("*.safetensors")):

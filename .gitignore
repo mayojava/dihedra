@@ -3,6 +3,8 @@
 .python/
 
 # Models, imports, saved runs, attention arrays, database and server state
+.dihedra/
+# Legacy data directories also stay private
 .lattice/
 
 # Model weights placed outside the default data directory

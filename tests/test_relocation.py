@@ -3,8 +3,8 @@ import shutil
 
 import pytest
 
-from lattice.catalog import Catalog
-from lattice.relocate import relocate_catalog
+from dihedra.catalog import Catalog
+from dihedra.relocate import relocate_catalog
 
 
 def test_relocation_keeps_ids_history_and_values(tmp_path, weights):
@@ -12,7 +12,7 @@ def test_relocation_keeps_ids_history_and_values(tmp_path, weights):
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir()
     shutil.copytree(folder, old / "models" / "qwen")
-    catalog = Catalog(old / ".lattice")
+    catalog = Catalog(old / ".dihedra")
     model = catalog.register(str(old / "models" / "qwen"))
     tensor = catalog.search(model["id"], contains="up_proj")["items"][0]
     expected = catalog.tile(tensor["id"])["values"]
@@ -28,9 +28,9 @@ def test_relocation_keeps_ids_history_and_values(tmp_path, weights):
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     shutil.copytree(old, new)
     shutil.rmtree(old)
-    result = relocate_catalog(new / ".lattice", old, new)
+    result = relocate_catalog(new / ".dihedra", old, new)
     assert result["models"] == 1 and result["tensors"] == 5
-    moved = Catalog(new / ".lattice")
+    moved = Catalog(new / ".dihedra")
     assert moved.model(model["id"])["directory"] == str(new / "models" / "qwen")
     assert moved.model(model["id"])["source_fingerprint"] != model["source_fingerprint"]
     assert moved.tile(tensor["id"])["values"] == expected
@@ -39,7 +39,7 @@ def test_relocation_keeps_ids_history_and_values(tmp_path, weights):
             "source_fingerprint": "original"
         }
         assert db.execute("SELECT count(*) FROM events").fetchone()[0] == 1
-    assert relocate_catalog(new / ".lattice", old, new)["models"] == 0
+    assert relocate_catalog(new / ".dihedra", old, new)["models"] == 0
 
 
 def test_relocation_refuses_changed_weights_before_updating(tmp_path, weights):
@@ -47,10 +47,10 @@ def test_relocation_refuses_changed_weights_before_updating(tmp_path, weights):
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir()
     shutil.copytree(folder, old / "models")
-    catalog = Catalog(old / ".lattice")
+    catalog = Catalog(old / ".dihedra")
     model = catalog.register(str(old / "models"))
     shutil.copytree(old, new)
     (new / "models/model.safetensors").write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
-        relocate_catalog(new / ".lattice", old, new)
-    assert Catalog(new / ".lattice").model(model["id"])["source"] == model["source"]
+        relocate_catalog(new / ".dihedra", old, new)
+    assert Catalog(new / ".dihedra").model(model["id"])["source"] == model["source"]

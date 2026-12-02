@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from lattice.catalog import Catalog, ModelError
+from dihedra.catalog import Catalog, ModelError
 
 
 def test_real_values_shapes_raw_bytes_and_queries(tmp_path, weights):

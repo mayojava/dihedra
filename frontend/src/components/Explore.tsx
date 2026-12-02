@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { api, canonical, message, n, signed, val } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type { Scalar, Tile } from "../types";
 import { Blocks, ErrorMessage, NumberField } from "./common";
 import { MatrixCanvas } from "./Canvas";
@@ -17,7 +17,7 @@ export function Explore() {
     setView,
     chooseTensor,
     scan,
-  } = useLattice();
+  } = useDihedra();
   const [tile, setTile] = useState<Tile | null>(null),
     [scalar, setScalar] = useState<Scalar | null>(null);
   const [display, setDisplay] = useState("map"),

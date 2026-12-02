@@ -1,4 +1,4 @@
-Lattice bundles lucide-react 1.80.0 icons in its compiled React frontend.
+Dihedra bundles lucide-react 1.80.0 icons in its compiled React frontend.
 https://lucide.dev
 
 ISC License

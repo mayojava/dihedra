@@ -4,7 +4,7 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from lattice.app import create_app
+from dihedra.app import create_app
 
 
 def test_import_upload_auth_queries_and_compare(tmp_path, weights):

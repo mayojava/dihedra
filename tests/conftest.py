@@ -92,7 +92,7 @@ def tiny_gguf(tmp_path, tiny_qwen):
 
     import gguf
 
-    from lattice.gguf_reader import ROLE_NAMES
+    from dihedra.gguf_reader import ROLE_NAMES
 
     _, model, _ = tiny_qwen
     path = tmp_path / "tiny-qwen-q4.gguf"

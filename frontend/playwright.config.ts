@@ -14,14 +14,14 @@ export default defineConfig({
     colorScheme: "light",
     launchOptions: {
       executablePath:
-        process.env.LATTICE_TEST_BROWSER ||
+        process.env.DIHEDRA_TEST_BROWSER ||
         (existsSync(chrome) ? chrome : undefined),
     },
     trace: "retain-on-failure",
   },
   webServer: {
     command:
-      ".venv/bin/python frontend/tests/prepare_e2e.py && .venv/bin/python -m lattice --port 7782 --data-dir frontend/.test-data/server",
+      ".venv/bin/python frontend/tests/prepare_e2e.py && .venv/bin/python -m dihedra --port 7782 --data-dir frontend/.test-data/server",
     cwd: root,
     url: "http://127.0.0.1:7782",
     reuseExistingServer: false,

@@ -1,28 +1,30 @@
-# Lattice
+# Dihedra
 
-A local web app for exploring real open-weight model files, running Qwen, and inspecting actual attention by token, layer, and query head. The frontend uses React, TypeScript and Vite. FastAPI serves its compiled assets and API; a separate Python process handles inference. Prebuilt frontend assets are included, so running Lattice requires no Node server or frontend build.
+A local web app for exploring real open-weight model files, running Qwen, and inspecting actual attention by token, layer, and query head. The frontend uses React, TypeScript and Vite. FastAPI serves its compiled assets and API; a separate Python process handles inference. Prebuilt frontend assets are included, so running Dihedra requires no Node server or frontend build.
 
 ## Start
 
-The standalone project on this Mac is installed at **`~/src/lattice`**. It has a private Python runtime in `.python/` and its own virtual environment in `.venv/`. Its models, uploads, catalog and saved runs live in `.lattice/`. It does not depend on the chat workspace.
+The standalone project on this Mac is installed at **`~/src/dihedra`**. It has a private Python runtime in `.python/` and its own virtual environment in `.venv/`. Its models, uploads, catalog and saved runs live in `.dihedra/`. It does not depend on the chat workspace.
 
 ```bash
-cd ~/src/lattice
+cd ~/src/dihedra
 ./start.sh
 ```
 
-Open **http://127.0.0.1:7777**. Start runs the server in the background and returns to your prompt; you can close Terminal. On macOS, double-click **Run Lattice.command** to start or **Stop Lattice.command** to stop.
+Open **http://127.0.0.1:7777**. Start runs the server in the background and returns to your prompt; you can close Terminal. On macOS, double-click **Run Dihedra.command** to start or **Stop Dihedra.command** to stop.
 
 | Command | What it does |
 | --- | --- |
 | `./start.sh` | Start the background server; starting twice keeps the existing instance. |
 | `./status.sh` | Show the URL, PID, data directory and log location. Exits with status 1 when stopped. |
 | `./stop.sh` | Stop this project's server and its inference worker, preserving models and saved runs. |
-| `tail -f .lattice/server.log` | Follow the log. Ctrl+C stops following the log. |
+| `tail -f .dihedra/server.log` | Follow the log. Ctrl+C stops following the log. |
 | `./setup.sh` | Create/rebuild dependencies inside this project's `.venv`. |
 | `./build-frontend.sh` | Install frontend development dependencies and rebuild the assets served by Python. |
 
-Lifecycle scripts verify the running instance before signalling its PID and refuse to take over an occupied port. State is stored in `.lattice/server.json`; the append-only server log is `.lattice/server.log`. The scripts work from another directory when invoked by their full path. The current directory is not used to find models or state.
+Lifecycle scripts verify the running instance before signalling its PID and refuse to take over an occupied port. State is stored in `.dihedra/server.json`; the append-only server log is `.dihedra/server.log`. The scripts work from another directory when invoked by their full path. The current directory is not used to find models or state.
+
+The project was renamed from Lattice to **Dihedra**. Its current data directory is `.dihedra/`, including the existing downloaded models and saved runs. Python commands now use `python -m dihedra`; environment variables use the `DIHEDRA_` prefix. Existing `LATTICE_*` configuration variables remain accepted, with `DIHEDRA_*` taking precedence. Existing browser model/run selections are carried forward. Historical run manifests retain their original execution paths as provenance.
 
 For a fresh source checkout, install Python **3.12 or 3.13** first (native arm64 on Apple Silicon), then run `./setup.sh`. The first `./start.sh` also runs setup if needed. No environment activation is required. The source ZIP excludes the platform-specific runtime, virtual environment and model data.
 
@@ -35,20 +37,20 @@ Manual installation:
 
 `llama-cpp-python` includes native code. If a compatible wheel is unavailable, its installation compiles llama.cpp and needs a C/C++ toolchain (on macOS, Xcode Command Line Tools). The launcher disables compiler caching by default for this build; existing `CMAKE_ARGS` are respected.
 
-Use `./start.sh --port 7780` or `LATTICE_PORT=7780 ./start.sh` for another port. Stop the current instance before changing ports. Set `LATTICE_DATA_DIR=/your/data/folder` or pass `./start.sh --data-dir /your/data/folder` to choose another data directory. Lifecycle state/logs still live under the project `.lattice/`, so `./stop.sh` and `./status.sh` need no matching port/data arguments.
+Use `./start.sh --port 7780` or `DIHEDRA_PORT=7780 ./start.sh` for another port. Stop the current instance before changing ports. Set `DIHEDRA_DATA_DIR=/your/data/folder` or pass `./start.sh --data-dir /your/data/folder` to choose another data directory. Lifecycle state/logs still live under the project `.dihedra/`, so `./stop.sh` and `./status.sh` need no matching port/data arguments.
 
-To run in the foreground for debugging, stop the background instance and run `.venv/bin/python -m lattice`. Ctrl+C stops that foreground process; the lifecycle scripts manage instances created by `./start.sh`.
+To run in the foreground for debugging, stop the background instance and run `.venv/bin/python -m dihedra`. Ctrl+C stops that foreground process; the lifecycle scripts manage instances created by `./start.sh`.
 
 ### If you move the project again
 
-Stop it first. Move the entire folder, including `.python` and `.lattice`. Virtual environments contain absolute paths, so recreate `.venv` at the new location and run `./setup.sh`. Before starting, update the catalog's model paths:
+Stop it first. Move the entire folder, including `.python` and `.dihedra`. Virtual environments contain absolute paths, so recreate `.venv` at the new location and run `./setup.sh`. Before starting, update the catalog's model paths:
 
 ```bash
-.venv/bin/python -m lattice.relocate --old-root /previous/project/location
+.venv/bin/python -m dihedra.relocate --old-root /previous/project/location
 ./start.sh
 ```
 
-The relocation utility verifies the moved weight files, backs up the catalog under `.lattice/backups/`, and preserves model/tensor IDs, run history, events and attention arrays. Historical execution manifests remain unchanged. Models imported from external paths stay at those external paths.
+The relocation utility verifies the moved weight files, backs up the catalog under `.dihedra/backups/`, and preserves model/tensor IDs, run history, events and attention arrays. Historical execution manifests remain unchanged. Models imported from external paths stay at those external paths.
 
 ## Frontend development
 
@@ -60,12 +62,12 @@ Use **Node.js 22.12 or newer** (Node 24 is verified) for frontend development. F
 ./build-frontend.sh
 ```
 
-This runs `npm ci` using `frontend/package-lock.json`, checks TypeScript, then builds into `lattice/static/`. The compiled HTML and hashed assets are included in Git. After changing frontend source, rebuild and refresh the browser; the Python server can keep running. Include both the source changes and the resulting static assets when committing.
+This runs `npm ci` using `frontend/package-lock.json`, checks TypeScript, then builds into `dihedra/static/`. The compiled HTML and hashed assets are included in Git. After changing frontend source, rebuild and refresh the browser; the Python server can keep running. Include both the source changes and the resulting static assets when committing.
 
 For hot reload, first run `./start.sh`, then in another Terminal:
 
 ```bash
-cd ~/src/lattice/frontend
+cd ~/src/dihedra/frontend
 npm ci
 npm run dev
 ```
@@ -75,7 +77,7 @@ Open **http://127.0.0.1:5173/static/**. Vite proxies `/api` to the Python server
 For browser regression tests, build first and run:
 
 ```bash
-cd ~/src/lattice/frontend
+cd ~/src/dihedra/frontend
 npm ci
 npm run build
 npm test
@@ -83,7 +85,7 @@ npm test
 
 The tests start an isolated Python server on port 7782 and store fixtures/runs in ignored `frontend/.test-data/`. They cover path imports, file/folder uploads, numerical inspection (including higher-rank and nonfinite values), scans, comparisons, real generation, cancellation, saved runs, attention downloads, theme switching and all five workspaces at five screen sizes. The download-job UI test stubs job status to avoid downloading another checkpoint; tensor reads, generation and attention use the actual backend.
 
-Trained-model tests use the downloaded local Qwen GGUF/Safetensors files if available. Set `LATTICE_E2E_GGUF` and `LATTICE_E2E_HF` for other paths. Those tests are skipped when the corresponding weights are absent; the Metal test requires an Apple Silicon Mac with GPU access. Tests use Google Chrome on macOS if installed. Otherwise run `npx playwright install chromium`, or set `LATTICE_TEST_BROWSER` to a Chromium executable.
+Trained-model tests use the downloaded local Qwen GGUF/Safetensors files if available. Set `DIHEDRA_E2E_GGUF` and `DIHEDRA_E2E_HF` for other paths. Those tests are skipped when the corresponding weights are absent; the Metal test requires an Apple Silicon Mac with GPU access. Tests use Google Chrome on macOS if installed. Otherwise run `npx playwright install chromium`, or set `DIHEDRA_TEST_BROWSER` to a Chromium executable.
 
 ## Load models
 
@@ -126,7 +128,7 @@ Scans are capped at **20 million elements**. Large embedding matrices remain ava
 - Cancellation, durable sequenced events, reconnection, saved run history and JSON export.
 - Measured generation duration, first-token latency and output-token throughput. Generation timings exclude initial loading; the exported total includes loading inside the worker.
 
-One run executes at a time. Stop requests take effect after the current load or forward pass. Normal generation is limited to **4,096 total context tokens** and **256 new tokens**. Default parameter limits are **2B for floating-point checkpoints** and **16B stored elements for GGUF**. Set `LATTICE_MAX_INFERENCE_PARAMETERS` or `LATTICE_MAX_GGUF_PARAMETERS` explicitly for other hardware budgets.
+One run executes at a time. Stop requests take effect after the current load or forward pass. Normal generation is limited to **4,096 total context tokens** and **256 new tokens**. Default parameter limits are **2B for floating-point checkpoints** and **16B stored elements for GGUF**. Set `DIHEDRA_MAX_INFERENCE_PARAMETERS` or `DIHEDRA_MAX_GGUF_PARAMETERS` explicitly for other hardware budgets.
 
 ### Apple Silicon Metal
 
@@ -178,7 +180,7 @@ Use related checkpoints with matching axes and naming conventions. Automatic cro
 
 ## Persistence and local boundaries
 
-The default `.lattice/` directory contains the catalog, runs, attention artifacts, uploads and optional reference checkpoints. Original paths are read-only. Source sizes/mtimes are checked before reads and inference; reopen a source after changing it. Fingerprints are labeled metadata fingerprints, not full weight-content hashes. Exports also record configuration/tokenizer or embedded-template hashes, backend versions, device, dtype and generation/capture choices. Seeds do not guarantee identical results across devices or kernels.
+The default `.dihedra/` directory contains the catalog, runs, attention artifacts, uploads and optional reference checkpoints. Original paths are read-only. Source sizes/mtimes are checked before reads and inference; reopen a source after changing it. Fingerprints are labeled metadata fingerprints, not full weight-content hashes. Exports also record configuration/tokenizer or embedded-template hashes, backend versions, device, dtype and generation/capture choices. Seeds do not guarantee identical results across devices or kernels.
 
 Floating-point tiles use float64 transport, which exactly represents F16/BF16/F32 weights. Very large integer tensors can exceed JavaScript's exact integer range; use full scalar strings and bytes for those.
 
@@ -191,7 +193,7 @@ The server binds to loopback, uses local sessions and Host/Origin checks, and di
 .venv/bin/python -m pytest -q
 
 # Also exercise the actual GPU on an Apple Silicon Mac with Metal access:
-LATTICE_TEST_METAL=1 .venv/bin/python -m pytest -q
+DIHEDRA_TEST_METAL=1 .venv/bin/python -m pytest -q
 ```
 
 The tests cover Safetensors and GGUF values, an independent Q4 block decoder, scalar bytes, ranks, nonfinite values, filters, source changes, shard/upload validation, authentication, comparison, generation/cancellation, attention budgets and artifact downloads.
@@ -205,16 +207,16 @@ The complete suite passes on this Mac, including real Metal integration. The tra
 ## Implementation map
 
 ```text
-lattice/catalog.py       # persistent tensor records, tiles, scans
-lattice/gguf_reader.py   # GGUF metadata and bounded block decoding
-lattice/native_gguf.py   # native quantized generation and softmax callback
-lattice/native_runtime.py # Metal discovery and pinned GGML backend functions
-lattice/attention.py     # capture budgets, validation and durable arrays
-lattice/inference.py     # worker lifecycle, Transformers execution, events
-lattice/app.py           # API, local sessions, files, downloads and SSE
+dihedra/catalog.py       # persistent tensor records, tiles, scans
+dihedra/gguf_reader.py   # GGUF metadata and bounded block decoding
+dihedra/native_gguf.py   # native quantized generation and softmax callback
+dihedra/native_runtime.py # Metal discovery and pinned GGML backend functions
+dihedra/attention.py     # capture budgets, validation and durable arrays
+dihedra/inference.py     # worker lifecycle, Transformers execution, events
+dihedra/app.py           # API, local sessions, files, downloads and SSE
 frontend/src/            # React components, hooks and typed API client
 frontend/tests/          # browser regression tests and small numerical fixtures
-lattice/static/          # compiled Vite assets served by FastAPI
+dihedra/static/          # compiled Vite assets served by FastAPI
 ```
 
-The source archive excludes virtual environments, node_modules, browser test output, checkpoints, imports, databases and run history. Compiled frontend assets are included. The installed local app retains those in `.lattice/`. Dependencies and bundled icons retain their respective licenses; see `THIRD-PARTY-NOTICES.txt` for Lucide.
+The source archive excludes virtual environments, node_modules, browser test output, checkpoints, imports, databases and run history. Compiled frontend assets are included. The installed local app retains those in `.dihedra/`. Dependencies and bundled icons retain their respective licenses; see `THIRD-PARTY-NOTICES.txt` for Lucide.

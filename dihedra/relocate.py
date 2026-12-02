@@ -78,7 +78,7 @@ def main():
     print(
         json.dumps(
             relocate_catalog(
-                args.data_dir or Path(args.new_root) / ".lattice",
+                args.data_dir or Path(args.new_root) / ".dihedra",
                 args.old_root,
                 args.new_root,
             ),

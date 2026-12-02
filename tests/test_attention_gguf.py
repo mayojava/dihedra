@@ -8,9 +8,9 @@ import torch
 from fastapi.testclient import TestClient
 from test_api import wait
 
-from lattice.app import create_app
-from lattice.attention import attention_budget
-from lattice.catalog import Catalog
+from dihedra.app import create_app
+from dihedra.attention import attention_budget
+from dihedra.catalog import Catalog
 
 
 def test_gguf_metadata_block_decoding_and_upload(tmp_path, tiny_gguf):

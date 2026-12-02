@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Cpu, Play } from "lucide-react";
 import { canonical, message, n, val } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type { Device, Generation } from "../types";
 import { Blocks, ErrorMessage } from "./common";
 
@@ -18,7 +18,7 @@ export function Playground() {
     chooseTensor,
     inspectAttention,
     notify,
-  } = useLattice();
+  } = useDihedra();
   const [form, setForm] = useState<Generation>({
     prompt: "Explain in one sentence why the sky is blue.",
     temperature: 0.7,

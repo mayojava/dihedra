@@ -7,7 +7,7 @@ import {
   Scan,
 } from "lucide-react";
 import { message, n } from "./api";
-import { useLattice, WorkspaceProvider } from "./workspace";
+import { useDihedra, WorkspaceProvider } from "./workspace";
 import { Explore } from "./components/Explore";
 import { Playground } from "./components/Playground";
 import { Attention } from "./components/Attention";
@@ -65,11 +65,11 @@ function Shell() {
     chooseModel,
     runs,
     requestDownload,
-  } = useLattice();
+  } = useDihedra();
   const title = titles[view],
     config = model?.config;
   return (
-    <div id="lattice-app" data-guided={String(guided)}>
+    <div id="dihedra-app" data-guided={String(guided)}>
       <header className="la-top">
         <div className="la-brand">
           <span className="la-mark" aria-hidden="true">
@@ -77,7 +77,7 @@ function Shell() {
               <b key={i} />
             ))}
           </span>
-          lattice
+          Dihedra
         </div>
         <div className="la-model">
           <select

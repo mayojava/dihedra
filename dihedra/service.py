@@ -1,4 +1,4 @@
-"""Local background server lifecycle; only signal a verified Lattice instance."""
+"""Local background server lifecycle; only signal a verified Dihedra instance."""
 
 from __future__ import annotations
 
@@ -18,8 +18,10 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.request import HTTPCookieProcessor, ProxyHandler, build_opener
 
+from .config import env
+
 ROOT = Path(__file__).resolve().parent.parent
-STATE_DIR = ROOT / ".lattice"
+STATE_DIR = ROOT / ".dihedra"
 STATE = STATE_DIR / "server.json"
 LOG = STATE_DIR / "server.log"
 
@@ -83,7 +85,7 @@ def owns_process(state):
         args = shlex.split(result.stdout)
         return (
             result.returncode == 0
-            and "lattice.service" in args
+            and "dihedra.service" in args
             and "serve" in args
             and state["instance"] in args
         )
@@ -103,11 +105,11 @@ def start(args):
         if state and owns_process(state):
             if health(state):
                 print(
-                    f"Lattice is already running at http://127.0.0.1:{state['port']} (PID {state['pid']})."
+                    f"Dihedra is already running at http://127.0.0.1:{state['port']} (PID {state['pid']})."
                 )
                 return 0
             raise RuntimeError(
-                f"Lattice PID {state['pid']} is still starting or unhealthy. Check {LOG} or run ./stop.sh."
+                f"Dihedra PID {state['pid']} is still starting or unhealthy. Check {LOG} or run ./stop.sh."
             )
         if port_busy(args.port):
             raise RuntimeError(
@@ -125,7 +127,7 @@ def start(args):
                 [
                     sys.executable,
                     "-m",
-                    "lattice.service",
+                    "dihedra.service",
                     "serve",
                     "--instance",
                     instance,
@@ -158,7 +160,7 @@ def start(args):
                 raise RuntimeError(f"Server exited during startup. Check {LOG}.")
             if health(state):
                 print(
-                    f"Lattice is running at http://127.0.0.1:{args.port} (PID {process.pid})."
+                    f"Dihedra is running at http://127.0.0.1:{args.port} (PID {process.pid})."
                 )
                 print(f"Log: {LOG}\nStop: {ROOT / 'stop.sh'}")
                 return 0
@@ -173,7 +175,7 @@ def stop():
         state = read_state()
         if state is None or not owns_process(state):
             STATE.unlink(missing_ok=True)
-            print("Lattice is stopped. No verified Lattice process was signalled.")
+            print("Dihedra is stopped. No verified Dihedra process was signalled.")
             return 0
         os.kill(state["pid"], signal.SIGTERM)
         deadline = time.monotonic() + 15
@@ -187,7 +189,7 @@ def stop():
             else:
                 os.kill(state["pid"], signal.SIGKILL)
         STATE.unlink(missing_ok=True)
-        print("Lattice stopped. Models and saved runs are preserved.")
+        print("Dihedra stopped. Models and saved runs are preserved.")
         return 0
 
 
@@ -196,28 +198,24 @@ def status():
         state = read_state()
         if state and health(state):
             print(
-                f"Lattice is running at http://127.0.0.1:{state['port']} (PID {state['pid']})."
+                f"Dihedra is running at http://127.0.0.1:{state['port']} (PID {state['pid']})."
             )
             print(f"Data: {state['data_directory']}\nLog: {LOG}")
             return 0
         if state and owns_process(state):
             print(
-                f"Lattice PID {state['pid']} is running but HTTP is not ready. Check {LOG}."
+                f"Dihedra PID {state['pid']} is running but HTTP is not ready. Check {LOG}."
             )
             return 1
-        print("Lattice is stopped.")
+        print("Dihedra is stopped.")
         return 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["start", "stop", "status", "serve"])
-    parser.add_argument(
-        "--port", type=int, default=os.environ.get("LATTICE_PORT", "7777")
-    )
-    parser.add_argument(
-        "--data-dir", default=os.environ.get("LATTICE_DATA_DIR", str(STATE_DIR))
-    )
+    parser.add_argument("--port", type=int, default=env("DIHEDRA_PORT", "7777"))
+    parser.add_argument("--data-dir", default=env("DIHEDRA_DATA_DIR", str(STATE_DIR)))
     parser.add_argument("--instance")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -225,12 +223,12 @@ def main():
     if args.action == "serve":
         if not args.instance:
             parser.error("serve is internal; use ./start.sh")
-        os.environ["LATTICE_SERVER_INSTANCE"] = args.instance
-        os.environ["LATTICE_DATA_DIR"] = str(Path(args.data_dir).resolve())
+        os.environ["DIHEDRA_SERVER_INSTANCE"] = args.instance
+        os.environ["DIHEDRA_DATA_DIR"] = str(Path(args.data_dir).resolve())
         import uvicorn
 
         uvicorn.run(
-            "lattice.app:create_app",
+            "dihedra.app:create_app",
             factory=True,
             host="127.0.0.1",
             port=args.port,

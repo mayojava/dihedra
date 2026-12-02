@@ -27,6 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .attention import read_head, read_manifest
 from .catalog import Catalog, ModelError
+from .config import env
 from .inference import TERMINAL, InferenceManager
 
 STATIC = Path(__file__).parent / "static"
@@ -78,8 +79,7 @@ class DownloadRequest(StrictModel):
 
 def create_app(data_dir=None):
     data = Path(
-        data_dir
-        or os.environ.get("LATTICE_DATA_DIR", Path(__file__).parent.parent / ".lattice")
+        data_dir or env("DIHEDRA_DATA_DIR", Path(__file__).parent.parent / ".dihedra")
     ).resolve()
     catalog = Catalog(data)
     manager = InferenceManager(catalog)
@@ -92,7 +92,7 @@ def create_app(data_dir=None):
         yield
         manager.close()
 
-    app = FastAPI(title="Lattice", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Dihedra", version="0.1.0", lifespan=lifespan)
     app.state.catalog = catalog
     app.state.manager = manager
     app.state.token = token
@@ -105,9 +105,9 @@ def create_app(data_dir=None):
     async def local_session(request, call_next):
         if request.url.path.startswith("/api/"):
             if not secrets.compare_digest(
-                request.cookies.get("lattice_session", ""), token
+                request.cookies.get("dihedra_session", ""), token
             ) and not secrets.compare_digest(
-                request.headers.get("x-lattice-token", ""), token
+                request.headers.get("x-dihedra-token", ""), token
             ):
                 return JSONResponse(
                     {
@@ -143,7 +143,7 @@ def create_app(data_dir=None):
     @app.get("/", response_class=HTMLResponse)
     def index():
         response = HTMLResponse((STATIC / "index.html").read_text())
-        response.set_cookie("lattice_session", token, httponly=True, samesite="strict")
+        response.set_cookie("dihedra_session", token, httponly=True, samesite="strict")
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
         )
@@ -157,7 +157,7 @@ def create_app(data_dir=None):
             "data_directory": str(data),
             "project_root": str(Path(__file__).resolve().parent.parent),
             "server_pid": os.getpid(),
-            "server_instance": os.environ.get("LATTICE_SERVER_INSTANCE"),
+            "server_instance": env("DIHEDRA_SERVER_INSTANCE"),
         }
 
     @app.get("/api/models")
@@ -380,7 +380,7 @@ def create_app(data_dir=None):
         return JSONResponse(
             {"run": record, "events": events},
             headers={
-                "Content-Disposition": f'attachment; filename="lattice-run-{rid[:8]}.json"'
+                "Content-Disposition": f'attachment; filename="dihedra-run-{rid[:8]}.json"'
             },
         )
 
@@ -415,7 +415,7 @@ def create_app(data_dir=None):
             iter([buffer.getvalue()]),
             media_type="application/zip",
             headers={
-                "Content-Disposition": f'attachment; filename="lattice-attention-{rid[:8]}.zip"'
+                "Content-Disposition": f'attachment; filename="dihedra-attention-{rid[:8]}.zip"'
             },
         )
 

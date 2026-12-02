@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message, n, terminal } from "../api";
-import { useLattice } from "../workspace";
+import { useDihedra } from "../workspace";
 import type { Download, Model } from "../types";
 import { ErrorMessage } from "./common";
 
@@ -15,7 +15,7 @@ export function ModelDialog() {
     runs,
     downloadRequested,
     booted,
-  } = useLattice();
+  } = useDihedra();
   const [path, setPath] = useState(""),
     [status, setStatus] = useState(""),
     [error, setError] = useState(""),
@@ -295,7 +295,7 @@ export function ModelDialog() {
         />
         <p className="la-small">
           A local path reads the original files. The file and folder pickers
-          copy files into Lattice’s local data directory.
+          copy files into Dihedra’s local data directory.
         </p>
         <progress
           id="upload-progress"
