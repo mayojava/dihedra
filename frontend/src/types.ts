@@ -1,0 +1,229 @@
+export type View = "explore" | "playground" | "attention" | "compare" | "query";
+export type Device = "auto" | "cpu" | "metal" | "mps" | "cuda";
+export interface Model {
+  id: string;
+  name: string;
+  format: "gguf" | "safetensors";
+  family: string;
+  directory: string;
+  gguf_file?: string;
+  parameters: number;
+  tensor_count: number;
+  storage_bytes: number;
+  layers: number[];
+  dtypes: string[];
+  quantization?: string;
+  inference_ready: boolean;
+  inference_reasons: string[];
+  config: {
+    hidden_size?: number;
+    num_attention_heads?: number;
+    num_key_value_heads?: number;
+    [key: string]: unknown;
+  };
+}
+export interface Tensor {
+  id: string;
+  model_id: string;
+  name: string;
+  canonical_name?: string;
+  shape: number[];
+  numel: number;
+  dtype: string;
+  component: string;
+  layer: number | null;
+  rows: number;
+  cols: number;
+  quantized?: boolean;
+}
+export interface TensorPage {
+  items: Tensor[];
+  total: number;
+  elements: number;
+}
+export interface Region {
+  row: number;
+  col: number;
+  r0: number;
+  c0: number;
+  prefix: number[];
+}
+export type Matrix = (number | null)[][];
+export interface Tile {
+  tensor_id: string;
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  values: Matrix;
+  scale: number;
+  histogram: number[];
+  provenance: string;
+  stats: {
+    mean: number | null;
+    std: number | null;
+    count: number;
+    finite: number;
+  };
+}
+export interface Scalar {
+  value: number | null;
+  display: string;
+  dtype: string;
+  indices: number[];
+  stored_bytes_little_endian: string | null;
+  quantization_block?: {
+    block_index: number;
+    index_in_block: number;
+    elements_per_block: number;
+    block_bytes_hex: string;
+  };
+}
+export interface Analysis {
+  provenance: string;
+  scope: string;
+  finite: number;
+  elements: number;
+  mean: number | null;
+  std: number | null;
+  min: number | null;
+  max: number | null;
+  top_abs: { row: number; col: number; value: number }[];
+}
+export interface Comparison {
+  a: Tile;
+  b: Tile;
+  delta: Matrix;
+  mean_abs_delta: number | null;
+  max_abs_delta: number | null;
+  count: number;
+}
+export interface Hardware {
+  backend: string;
+  name: string;
+  description?: string;
+  buffer?: string;
+}
+export interface Runtime {
+  gguf: {
+    devices: string[];
+    metal: { available: boolean; description?: string; reason?: string };
+  };
+}
+export interface Manifest {
+  device: string;
+  dtype: string;
+  hardware?: Hardware;
+  fallback_reason?: string | null;
+  [key: string]: unknown;
+}
+export interface Metrics {
+  output_tokens: number;
+  tokens_per_second: number;
+  generation_seconds: number;
+  first_token_seconds: number | null;
+}
+export interface Run {
+  id: string;
+  model_id: string;
+  model_name: string;
+  prompt: string;
+  created_at: number;
+  status: string;
+  response?: string;
+  error?: string;
+  manifest?: Manifest;
+  metrics?: Metrics;
+  settings: Generation;
+  finish_reason?: string;
+}
+export interface Generation {
+  prompt: string;
+  temperature: number;
+  top_p: number;
+  max_new_tokens: number;
+  seed: number;
+  device: Device;
+  chat: boolean;
+  trace_layers: number[];
+  capture_attention: boolean;
+}
+export interface TokenEvent {
+  type: "token";
+  seq: number;
+  run_id: string;
+  position: number;
+  token_id: number;
+  token: string;
+  response: string;
+  phase: string;
+  context_position: number;
+  candidates: { id: number; text: string; probability: number }[];
+  other_probability: number;
+  activations: { layer: number; rms: number; mean: number }[];
+}
+export type RunEvent =
+  | TokenEvent
+  | {
+      type: "status";
+      seq: number;
+      run_id: string;
+      status: string;
+      message: string;
+    }
+  | {
+      type: "started";
+      seq: number;
+      run_id: string;
+      manifest: Manifest;
+      prompt_tokens: number;
+    }
+  | { type: "attention"; seq: number; run_id: string }
+  | {
+      type: "completed" | "cancelled" | "failed" | "interrupted";
+      seq: number;
+      run_id: string;
+      message?: string;
+      response?: string;
+      metrics?: Metrics;
+      finish_reason?: string;
+    };
+export interface AttentionToken {
+  id: number;
+  position: number;
+  text: string;
+}
+export interface AttentionFrame {
+  step: number;
+  phase: string;
+  query_positions: number[];
+  keys: number;
+}
+export interface AttentionManifest {
+  source?: string;
+  layers: number[];
+  heads: number;
+  frames: AttentionFrame[];
+  tokens: AttentionToken[];
+  reason?: string;
+  uncompressed_bytes?: number;
+}
+export interface AttentionMatrix {
+  step: number;
+  layer: number;
+  head: number;
+  phase: string;
+  source: string;
+  query_positions: number[];
+  tokens: AttentionToken[];
+  values: number[][];
+  rows: number;
+  cols: number;
+  execution_device?: Hardware;
+}
+export type Download = {
+  status: "idle" | "downloading" | "completed" | "failed";
+  started_at?: number;
+  model_id?: string;
+  error?: string;
+};

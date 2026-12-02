@@ -15,3 +15,10 @@ __pycache__/
 .ruff_cache/
 *.pyc
 .DS_Store
+
+# Frontend dependencies and browser test output
+node_modules/
+frontend/.test-data/
+frontend/test-results/
+frontend/playwright-report/
+npm-debug.log*

@@ -1,6 +1,6 @@
 # Lattice
 
-A local web app for exploring real open-weight model files, running Qwen, and inspecting actual attention by token, layer, and query head. FastAPI serves the browser UI; a separate process handles inference. No Node build step is required.
+A local web app for exploring real open-weight model files, running Qwen, and inspecting actual attention by token, layer, and query head. The frontend uses React, TypeScript and Vite. FastAPI serves its compiled assets and API; a separate Python process handles inference. Prebuilt frontend assets are included, so running Lattice requires no Node server or frontend build.
 
 ## Start
 
@@ -20,6 +20,7 @@ Open **http://127.0.0.1:7777**. Start runs the server in the background and retu
 | `./stop.sh` | Stop this project's server and its inference worker, preserving models and saved runs. |
 | `tail -f .lattice/server.log` | Follow the log. Ctrl+C stops following the log. |
 | `./setup.sh` | Create/rebuild dependencies inside this project's `.venv`. |
+| `./build-frontend.sh` | Install frontend development dependencies and rebuild the assets served by Python. |
 
 Lifecycle scripts verify the running instance before signalling its PID and refuse to take over an occupied port. State is stored in `.lattice/server.json`; the append-only server log is `.lattice/server.log`. The scripts work from another directory when invoked by their full path. The current directory is not used to find models or state.
 
@@ -48,6 +49,41 @@ Stop it first. Move the entire folder, including `.python` and `.lattice`. Virtu
 ```
 
 The relocation utility verifies the moved weight files, backs up the catalog under `.lattice/backups/`, and preserves model/tensor IDs, run history, events and attention arrays. Historical execution manifests remain unchanged. Models imported from external paths stay at those external paths.
+
+## Frontend development
+
+The React source lives in `frontend/src/`. Its components retain the existing CSS classes, Canvas visualizations, element IDs, local selection preferences and saved-run deep links. API responses and inference events have TypeScript interfaces. React owns rendered state, subscriptions and request cleanup; the old global DOM controllers have been removed.
+
+Use **Node.js 22.12 or newer** (Node 24 is verified) for frontend development. From the project root:
+
+```bash
+./build-frontend.sh
+```
+
+This runs `npm ci` using `frontend/package-lock.json`, checks TypeScript, then builds into `lattice/static/`. The compiled HTML and hashed assets are included in Git. After changing frontend source, rebuild and refresh the browser; the Python server can keep running. Include both the source changes and the resulting static assets when committing.
+
+For hot reload, first run `./start.sh`, then in another Terminal:
+
+```bash
+cd ~/src/lattice/frontend
+npm ci
+npm run dev
+```
+
+Open **http://127.0.0.1:5173/static/**. Vite proxies `/api` to the Python server on port 7777. Its development-only `/session` proxy obtains FastAPI's existing local-session cookie; Host/Origin checks and backend authorization stay enabled. Use port 7777 for the normal compiled app. Stop Vite with Ctrl+C; use `./stop.sh` for the Python server.
+
+For browser regression tests, build first and run:
+
+```bash
+cd ~/src/lattice/frontend
+npm ci
+npm run build
+npm test
+```
+
+The tests start an isolated Python server on port 7782 and store fixtures/runs in ignored `frontend/.test-data/`. They cover path imports, file/folder uploads, numerical inspection (including higher-rank and nonfinite values), scans, comparisons, real generation, cancellation, saved runs, attention downloads, theme switching and all five workspaces at five screen sizes. The download-job UI test stubs job status to avoid downloading another checkpoint; tensor reads, generation and attention use the actual backend.
+
+Trained-model tests use the downloaded local Qwen GGUF/Safetensors files if available. Set `LATTICE_E2E_GGUF` and `LATTICE_E2E_HF` for other paths. Those tests are skipped when the corresponding weights are absent; the Metal test requires an Apple Silicon Mac with GPU access. Tests use Google Chrome on macOS if installed. Otherwise run `npx playwright install chromium`, or set `LATTICE_TEST_BROWSER` to a Chromium executable.
 
 ## Load models
 
@@ -176,7 +212,9 @@ lattice/native_runtime.py # Metal discovery and pinned GGML backend functions
 lattice/attention.py     # capture budgets, validation and durable arrays
 lattice/inference.py     # worker lifecycle, Transformers execution, events
 lattice/app.py           # API, local sessions, files, downloads and SSE
-lattice/static/          # browser UI and attention explorer
+frontend/src/            # React components, hooks and typed API client
+frontend/tests/          # browser regression tests and small numerical fixtures
+lattice/static/          # compiled Vite assets served by FastAPI
 ```
 
-The source archive excludes virtual environments, checkpoints, imports, databases and run history. The installed local app retains those in `.lattice/`. Dependencies and bundled icons retain their respective licenses; see `THIRD-PARTY-NOTICES.txt` for Lucide.
+The source archive excludes virtual environments, node_modules, browser test output, checkpoints, imports, databases and run history. Compiled frontend assets are included. The installed local app retains those in `.lattice/`. Dependencies and bundled icons retain their respective licenses; see `THIRD-PARTY-NOTICES.txt` for Lucide.
