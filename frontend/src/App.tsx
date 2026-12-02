@@ -185,7 +185,7 @@ function Shell() {
                 ))
               : loading
                 ? "Reading the local model catalog…"
-                : "Safetensors inspection · Qwen local inference"}
+                : "GGUF and Safetensors · local model inference"}
           </div>
           <p
             className="la-small la-muted"
@@ -208,8 +208,8 @@ function Shell() {
             </h2>
             <p>
               Open a GGUF or Safetensors file to explore its actual parameters,
-              or a complete Qwen model folder to inspect and run it. Your files
-              stay on this computer.
+              or a complete Transformers model folder to inspect and run it.
+              Your files stay on this computer.
             </p>
             <div className="la-row">
               <button

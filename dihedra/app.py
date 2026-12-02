@@ -25,7 +25,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .attention import read_head, read_manifest
+from .attention import (
+    MAX_ATTENTION_BYTES,
+    MAX_ATTENTION_TOKENS,
+    read_head,
+    read_manifest,
+)
 from .catalog import Catalog, ModelError
 from .config import env
 from .inference import TERMINAL, InferenceManager
@@ -56,8 +61,9 @@ class Analysis(StrictModel):
 
 class RunRequest(StrictModel):
     model_id: str
-    prompt: str = Field(min_length=1, max_length=20000)
-    max_new_tokens: int = Field(default=64, ge=1, le=256)
+    prompt: str = Field(min_length=1)
+    max_new_tokens: int | None = Field(default=None, ge=1, strict=True)
+    context_length: int | None = Field(default=None, ge=1, strict=True)
     temperature: float = Field(default=0.7, ge=0, le=2)
     top_p: float = Field(default=0.95, gt=0, le=1)
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
@@ -169,7 +175,14 @@ def create_app(data_dir=None):
     def runtime():
         from .native_runtime import capabilities
 
-        return {"gguf": capabilities()}
+        return {
+            "gguf": capabilities(),
+            "generation": {
+                **manager.defaults,
+                "attention_context_length": MAX_ATTENTION_TOKENS,
+                "attention_max_bytes": MAX_ATTENTION_BYTES,
+            },
+        }
 
     @app.post("/api/models")
     def register(body: ImportRequest):
@@ -182,7 +195,6 @@ def create_app(data_dir=None):
     async def upload(files: Annotated[list[UploadFile], File()]):
         folder = data / "imports" / uuid.uuid4().hex
         folder.mkdir(parents=True)
-        total = 0
         try:
             if len(files) > 2048:
                 raise ModelError("Too many files (limit 2048).")
@@ -214,11 +226,6 @@ def create_app(data_dir=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open("wb") as stream:
                     while chunk := await file.read(1024 * 1024):
-                        total += len(chunk)
-                        if total > 32 * 1024**3:
-                            raise ModelError(
-                                "Upload exceeds the 32 GiB limit. Use a local path instead."
-                            )
                         stream.write(chunk)
                 paths.append(target)
             ggufs = [p for p in paths if p.suffix.lower() == ".gguf"]

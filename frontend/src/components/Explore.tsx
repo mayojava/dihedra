@@ -98,7 +98,7 @@ export function Explore() {
   };
   const explanation =
     {
-      mlp: "The feed-forward network transforms each token independently. Up and gate projections expand the hidden representation; the down projection returns it to the residual stream.",
+      mlp: "The feed-forward network transforms each token independently. Its projections and activation functions depend on the model architecture.",
       attention:
         "These learned coefficients belong to an attention projection. Their values stay fixed during inference; activations depend on the prompt.",
       normalization:
@@ -125,7 +125,7 @@ export function Explore() {
     <section data-view="explore" hidden={view !== "explore"}>
       <div className="la-sectionhead">
         <h2>One model, layer by layer.</h2>
-        <span className="la-muted">Select a transformer block ↘</span>
+        <span className="la-muted">Select a model block ↘</span>
       </div>
       <Blocks />
       <div className="la-flow" id="flow">

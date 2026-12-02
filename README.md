@@ -1,8 +1,8 @@
 # Dihedra
 
-Dihedra is a local web app for exploring open-weight language models. Inspect real tensor values, query model parameters, run Qwen on your own hardware, and explore attention by token, layer, and head.
+Dihedra is a local web app for exploring open-weight language models. Inspect real tensor values, query model parameters, run compatible text models on your own hardware, and explore attention by token, layer, and head.
 
-It reads **GGUF** and **Safetensors** checkpoints. Inference supports dense **Qwen2, Qwen2.5, and Qwen3**, with Apple Silicon Metal acceleration for GGUF models.
+It reads **GGUF** and **Safetensors** checkpoints. Generation uses the installed **Transformers** and **llama.cpp** runtimes instead of a model-family allowlist. GGUF inference supports Apple Silicon Metal acceleration. Models still need a runtime-compatible architecture, tokenizer, and enough memory.
 
 ## Features
 
@@ -55,15 +55,17 @@ Click **Open model** and choose a local path, upload files/a folder, or download
 
 | Input | Available functionality |
 | --- | --- |
-| A supported Qwen `.gguf` file | Weight inspection and quantized inference. Configuration and tokenizer are embedded in the file. |
-| A complete floating-point Qwen folder | Weight inspection and Transformers inference. |
+| A runtime-compatible `.gguf` file | Weight inspection and quantized inference. Configuration and tokenizer are embedded in the file. |
+| A complete floating-point Transformers causal language model folder | Weight inspection and Transformers inference. |
 | A standalone `.safetensors` file | Weight inspection. Open the complete model folder to enable inference. |
 
-A Safetensors inference folder needs `config.json`, `tokenizer.json`, `tokenizer_config.json`, and `model.safetensors`, or its shard index and all referenced shards. Quantized Safetensors runtime loading is not supported.
+A Safetensors inference folder needs `config.json`, local tokenizer assets (for example `tokenizer.json` or SentencePiece files), and `model.safetensors`, or its shard index and all referenced shards. The architecture must have a built-in `AutoModelForCausalLM` implementation in the installed Transformers version. Custom Python model code is not executed. Quantized Safetensors runtime loading is not supported.
 
 Opening a local path reads the original files without copying them. Uploading files copies them into app storage. If a folder contains multiple GGUF files, select the particular file you want to open.
 
-To capture attention:
+Generation, attention capture, and activation capture are separate capabilities. The model loader detects them and disables unavailable capture controls without blocking generation. Models without chat templates use raw prompts. The bundled Qwen download is an optional starter checkpoint.
+
+To capture attention on a model with a supported capture adapter:
 
 1. Open a supported model and switch to **Playground**.
 2. Select a device, enter a short prompt, and enable **Capture attention**. Keep the prompt, chat-template tokens, and requested output within **128 tokens**.
@@ -95,7 +97,7 @@ flowchart LR
 - **Inference:** A separate Python process loads models and runs generation. Safetensors uses PyTorch and Transformers; GGUF uses `llama-cpp-python` and a native GGML attention callback.
 - **Storage:** SQLite persists model/tensor metadata, runs, and sequenced events. Weight files stay on disk; attention captures are stored as compressed NumPy arrays with JSON manifests.
 
-The main code lives in `frontend/src/`, `dihedra/app.py`, `dihedra/catalog.py`, `dihedra/inference.py`, `dihedra/native_gguf.py`, and `dihedra/attention.py`. Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
+The main code lives in `frontend/src/`, `dihedra/app.py`, `dihedra/catalog.py`, `dihedra/inference.py`, `dihedra/native_gguf.py`, `dihedra/attention.py`, and `dihedra/models.py` (architecture metadata and capture capabilities). Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
 
 ## Hardware and current limits
 
@@ -106,8 +108,11 @@ The main code lives in `frontend/src/`, `dihedra/app.py`, `dihedra/catalog.py`, 
 
 Explicit **Apple Metal** selection reports an error if Metal is unavailable. Actual device information is shown in the UI and saved with the run. Safetensors execution uses float32 on CPU/MPS and float16 on CUDA.
 
+- Native GGUF attention adapters currently cover Qwen2/Qwen3 and Llama. Transformers capture adapters cover several standard transformer families, including Llama, GPT-2, Gemma, Mistral, and Phi. Other runtime-compatible models can generate without capture. Adapter output is validated at runtime.
+- Current inputs and generation are text-only; vision, audio, diffusion, and embedding workflows need their own task adapters.
 - One inference run executes at a time.
-- Generation is capped at **4,096 total context tokens** and **256 new tokens**, subject to the model's own context limit.
+- Set **Context window** and **Max new tokens** per run in the Playground. Their defaults are **4,096** and **64** respectively; both are configurable. Prompt and output must fit within the requested window and the model's declared context limit.
+- There is no parameter-count or model-upload size cap. Model loading is limited by the runtime, available memory, and disk space. Larger context windows also increase memory use.
 - Attention capture is limited to **128 total tokens** and **64 MiB** of retained arrays. It adds overhead and disables flash attention. The final sampled token has an attention query only if a subsequent forward pass evaluates it.
 - Tensor scans are capped at **20 million elements**; larger tensors remain accessible through bounded tiles.
 - Quantized GGUF values are decoded stored weights. Stored element counts may differ from nominal parameter counts, particularly when an output head is stored separately.
@@ -121,16 +126,25 @@ Explicit **Apple Metal** selection reports an error if Metal is unavailable. Act
 | `DIHEDRA_PORT` | `7777` | Server port. |
 | `DIHEDRA_DATA_DIR` | `.dihedra/` in the project root | Model downloads, imports, catalog, and saved runs. |
 | `DIHEDRA_PYTHON` | Detected Python 3.12/3.13 | Python executable used to create the virtual environment. |
-| `DIHEDRA_MAX_INFERENCE_PARAMETERS` | `2000000000` | Safetensors inference size limit. |
-| `DIHEDRA_MAX_GGUF_PARAMETERS` | `16000000000` | GGUF inference size limit, measured in stored elements. |
+| `DIHEDRA_CONTEXT_LENGTH` | `4096` | Default total context window, overridable per run. |
+| `DIHEDRA_MAX_NEW_TOKENS` | `64` | Default maximum new tokens, overridable per run. |
 
-These inference size limits are configurable guards; actual capacity depends on available memory. Legacy `LATTICE_*` configuration names remain accepted, with `DIHEDRA_*` taking precedence.
+The token settings are defaults, not application ceilings. The old `DIHEDRA_MAX_INFERENCE_PARAMETERS` and `DIHEDRA_MAX_GGUF_PARAMETERS` settings are no longer used. Legacy `LATTICE_*` names for active settings remain accepted, with `DIHEDRA_*` taking precedence.
 
 Stop a running instance before changing its port or data directory. For example:
 
 ```bash
 ./start.sh --port 7780 --data-dir /path/to/dihedra-data
 ```
+
+To change token defaults, restart the server with the desired settings:
+
+```bash
+./stop.sh
+DIHEDRA_CONTEXT_LENGTH=32768 DIHEDRA_MAX_NEW_TOKENS=4096 ./start.sh
+```
+
+You can override both values in the Playground without restarting. The UI shows the effective token budget after applying the model's declared context limit. **Turn off attention capture for long-context generation**; full attention capture retains its separate 128-token and 64 MiB limits. Run exports record requested and effective context lengths. For GGUF, changing context length reloads the native context and KV cache.
 
 By default, `.dihedra/` contains `catalog.sqlite`, `models/`, `imports/`, and `runs/`. Lifecycle state and `server.log` remain in the project's `.dihedra/` even when you configure a different data directory. Environments, dependencies, models, and saved runs are excluded from Git.
 

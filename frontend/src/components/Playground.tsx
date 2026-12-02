@@ -24,6 +24,7 @@ export function Playground() {
     temperature: 0.7,
     top_p: 0.95,
     max_new_tokens: 64,
+    context_length: 4096,
     seed: 42,
     device: "auto",
     chat: true,
@@ -37,6 +38,13 @@ export function Playground() {
   useEffect(() => {
     setForm((old) => ({
       ...old,
+      context_length: runtime?.generation.context_length ?? 4096,
+      max_new_tokens: runtime?.generation.max_new_tokens ?? 64,
+      capture_attention:
+        Boolean(model?.capabilities.attention) &&
+        (runtime?.generation.max_new_tokens ?? 64) <
+          (runtime?.generation.attention_context_length ?? 128),
+      chat: Boolean(model?.has_chat_template),
       device: (model?.format === "gguf"
         ? ["auto", "cpu", "metal"]
         : ["auto", "cpu", "mps", "cuda"]
@@ -44,10 +52,22 @@ export function Playground() {
         ? old.device
         : "auto",
     }));
-    if (model?.format === "gguf") setCapture(false);
-  }, [model?.id]);
+    setCapture(Boolean(model?.capabilities.activations));
+  }, [
+    model?.id,
+    runtime?.generation.context_length,
+    runtime?.generation.max_new_tokens,
+  ]);
   useEffect(() => {
-    if (runs.run) setForm((old) => ({ ...old, prompt: runs.run!.prompt }));
+    if (runs.run) {
+      const saved = runs.run;
+      setForm((old) => ({
+        ...old,
+        ...saved.settings,
+        context_length: saved.settings.context_length ?? old.context_length,
+        prompt: saved.prompt,
+      }));
+    }
   }, [runs.run?.id]);
   const update = <K extends keyof Generation>(key: K, value: Generation[K]) =>
     setForm((old) => ({ ...old, [key]: value }));
@@ -59,6 +79,16 @@ export function Playground() {
     ({ metal: "Metal", cpu: "CPU", mps: "MPS", cuda: "CUDA" })[device] ||
     device;
   const gpu = form.device !== "cpu" && metal?.available;
+  const requestedContext = form.context_length ?? 4096;
+  const declaredContext = Number(model?.config.max_position_embeddings);
+  const modelContext =
+    Number.isFinite(declaredContext) && declaredContext > 0
+      ? Math.min(requestedContext, declaredContext)
+      : requestedContext;
+  const attentionContext = runtime?.generation.attention_context_length ?? 128;
+  const effectiveContext = form.capture_attention
+    ? Math.min(modelContext, attentionContext)
+    : modelContext;
   const loadSaved = async (id: string) => {
     if (!id) return;
     setHistoryLoading(true);
@@ -91,7 +121,7 @@ export function Playground() {
           <div id="inference-notice" className="la-status">
             {model?.inference_ready
               ? gguf
-                ? "Standalone GGUF · native quantized inference with embedded tokenizer and real attention capture."
+                ? `Local ${model.family} GGUF · llama.cpp validates runtime compatibility when loading.`
                 : "Complete local checkpoint · weights are loaded into the inference worker on the first run."
               : model?.inference_reasons.join(" ")}
           </div>
@@ -129,13 +159,25 @@ export function Playground() {
               />
             </label>
             <label>
+              Context window
+              <input
+                id="context-length"
+                type="number"
+                min={1}
+                step={1}
+                value={requestedContext}
+                onChange={(e) => update("context_length", +e.target.value)}
+              />
+            </label>
+            <label>
               Max new tokens
               <input
                 id="max-tokens"
                 type="number"
                 value={form.max_new_tokens}
                 min={1}
-                max={256}
+                max={Math.max(1, effectiveContext)}
+                step={1}
                 onChange={(e) => update("max_new_tokens", +e.target.value)}
               />
             </label>
@@ -191,9 +233,9 @@ export function Playground() {
               </strong>
               <span id="runtime-detail">
                 {gpu
-                  ? "Quantized inference on your GPU. Real attention maps remain available."
+                  ? "Quantized inference on your GPU. Attention capture is available when supported by the model adapter."
                   : form.device === "cpu"
-                    ? "CPU selected. Real attention maps remain available."
+                    ? "CPU selected. Attention capture is available when supported by the model adapter."
                     : metal?.reason ||
                       "Automatic checks for Metal when loading; CPU is available as a fallback."}
               </span>
@@ -205,6 +247,7 @@ export function Playground() {
                 type="checkbox"
                 id="chat"
                 checked={form.chat}
+                disabled={!model?.has_chat_template}
                 onChange={(e) => update("chat", e.target.checked)}
               />
               Chat template
@@ -213,8 +256,9 @@ export function Playground() {
               <input
                 type="checkbox"
                 id="capture"
-                checked={capture && !gguf}
-                disabled={gguf}
+                checked={capture && Boolean(model?.capabilities.activations)}
+                disabled={!model?.capabilities.activations}
+                title={model?.capabilities.activations_reason}
                 onChange={(e) => setCapture(e.target.checked)}
               />
               Capture selected block’s activations
@@ -225,13 +269,25 @@ export function Playground() {
               type="checkbox"
               id="capture-attention"
               checked={form.capture_attention}
+              disabled={!model?.capabilities.attention}
+              title={model?.capabilities.attention_reason}
               onChange={(e) => update("capture_attention", e.target.checked)}
             />
-            Capture attention · up to 128 total tokens
+            Capture attention · up to {n(attentionContext)} total tokens
           </label>
           <p className="la-small la-muted" style={{ margin: "6px 0 0" }}>
-            Saving every layer’s attention adds overhead. Turn capture off for
-            faster generation.
+            {model?.capabilities.attention
+              ? "Saving attention adds overhead. Turn capture off for faster generation."
+              : model?.capabilities.attention_reason}
+          </p>
+          <p className="la-small la-muted" id="context-budget">
+            This run can use {n(effectiveContext)} tokens for prompt and output
+            combined.
+            {form.capture_attention
+              ? " Turn off attention capture to use longer contexts."
+              : declaredContext > 0 && requestedContext > declaredContext
+                ? " Limited by the model’s declared context window."
+                : " Larger context windows use more memory."}
           </p>
           <div className="la-row" style={{ margin: "18px 0" }}>
             <button
@@ -243,7 +299,11 @@ export function Playground() {
                   void runs.generate(model.id, {
                     ...form,
                     trace_layers:
-                      capture && !gguf && layer !== null ? [layer] : [],
+                      capture &&
+                      model.capabilities.activations &&
+                      layer !== null
+                        ? [layer]
+                        : [],
                   });
               }}
             >

@@ -226,9 +226,10 @@ export function ModelDialog() {
         <h2 id="model-modal-title">Open a model.</h2>
         <p>
           Choose a GGUF file for quantized inference, a Safetensors file for
-          inspection, or a complete Qwen folder for floating-point inference. A
-          GGUF file includes its tokenizer. Folder loading needs config.json,
-          tokenizer.json, tokenizer_config.json and the weights.
+          inspection, or a complete Transformers model folder for local text
+          generation. A GGUF file includes its tokenizer. Folder loading needs
+          config.json, local tokenizer files and Safetensors weights. Capture
+          support varies by architecture.
         </p>
         <label>
           Path on this computer
@@ -236,7 +237,7 @@ export function ModelDialog() {
             type="text"
             id="model-path"
             ref={pathField}
-            placeholder="/path/to/model.gguf or /path/to/Qwen-folder"
+            placeholder="/path/to/model.gguf or /path/to/model-folder"
             autoComplete="off"
             value={path}
             onChange={(e) => setPath(e.target.value)}

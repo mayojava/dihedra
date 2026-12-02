@@ -316,3 +316,67 @@ test("preserves Safetensors CPU inference, activation capture and eager attentio
     ),
   ).toBeLessThan(1e-5);
 });
+
+test("runs non-Qwen models and keeps generation independent of capture", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openPath(page, fixture("gpt2"));
+  await page.locator("[data-nav=playground]").click();
+  await expect(page.locator("#chat")).toBeDisabled();
+  await expect(page.locator("#chat")).not.toBeChecked();
+  await expect(page.locator("#capture-attention")).toBeEnabled();
+  await page.locator("#device").selectOption("cpu");
+  await page.locator("#prompt").fill("Hello world");
+  await page.locator("#max-tokens").fill("3");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-status")).toContainText("Complete");
+  await page.locator("[data-nav=attention]").click();
+  await expect(page.locator("#attention-shape")).toContainText("queries");
+  await openPath(page, fixture("gpt-neo"));
+  await page.locator("[data-nav=playground]").click();
+  await expect(page.locator("#capture-attention")).toBeDisabled();
+  await expect(page.locator("#capture-attention")).not.toBeChecked();
+  await expect(page.locator("#capture")).toBeDisabled();
+  await expect(page.locator("#run")).toBeEnabled();
+  await page.locator("#prompt").fill("Hello world");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-status")).toContainText("Complete");
+  await expect(page.locator("#run-error")).toBeHidden();
+});
+
+test("configures context and generates more than 256 output tokens", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openPath(page, fixture("roomy"));
+  await page.locator("[data-nav=playground]").click();
+  await page.locator("#capture-attention").uncheck();
+  await page.locator("#device").selectOption("cpu");
+  await page.locator("#temperature").fill("0");
+  await page.locator("#context-length").fill("8192");
+  await page.locator("#max-tokens").fill("300");
+  await page.locator("#prompt").fill("Hello");
+  await expect(page.locator("#context-budget")).toContainText("8,192");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-status")).toContainText("Complete");
+  const rid = (await page.locator("#export").getAttribute("href"))!.split(
+    "/",
+  )[3];
+  const run = await (await page.request.get(`/api/runs/${rid}`)).json();
+  expect(run.metrics.output_tokens).toBe(300);
+  expect(run.manifest.context_length).toBe(8192);
+  expect(run.settings.context_length).toBe(8192);
+  await page.locator("#context-length").fill("512");
+  await page.locator("#max-tokens").fill("2");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-status")).toContainText("Complete");
+  await page.locator("#run-history").selectOption(rid);
+  await expect(page.locator("#context-length")).toHaveValue("8192");
+  await expect(page.locator("#max-tokens")).toHaveValue("300");
+  await page.locator("#capture-attention").check();
+  await expect(page.locator("#context-budget")).toContainText("128");
+  await expect(page.locator("#context-budget")).toContainText(
+    "Turn off attention capture",
+  );
+});

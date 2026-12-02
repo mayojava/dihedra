@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 from safetensors import safe_open
 
+from .models import describe
+
 
 class ModelError(ValueError):
     pass
@@ -50,7 +52,7 @@ class Catalog:
     def models(self):
         with self.connect() as db:
             return [
-                json.loads(r["record"])
+                describe(json.loads(r["record"]))
                 for r in db.execute("SELECT record FROM models ORDER BY rowid DESC")
             ]
 
@@ -61,7 +63,7 @@ class Catalog:
             ).fetchone()
         if not row:
             raise KeyError("Model not found")
-        return json.loads(row["record"])
+        return describe(json.loads(row["record"]))
 
     def tensor(self, tensor_id):
         with self.connect() as db:
@@ -208,26 +210,6 @@ class Catalog:
                         )
             family = config.get("model_type", "unknown")
             reasons = []
-            if path.is_file():
-                reasons.append("Open the complete model folder to enable inference.")
-            if family not in ("qwen2", "qwen3"):
-                reasons.append(
-                    "Inference currently supports dense Qwen2 / Qwen2.5 and Qwen3 folders."
-                )
-            if not config:
-                reasons.append("config.json is missing.")
-            if not (root / "tokenizer.json").is_file():
-                reasons.append("tokenizer.json is missing.")
-            if not (root / "tokenizer_config.json").is_file():
-                reasons.append("tokenizer_config.json is missing.")
-            if not index and not (root / "model.safetensors").is_file():
-                reasons.append(
-                    "A standard model.safetensors or shard index is required for inference."
-                )
-            if config.get("quantization_config"):
-                reasons.append(
-                    "Quantized runtime loading is not enabled; use floating-point Safetensors."
-                )
             record = {
                 "format": "safetensors",
                 "id": model_id,
@@ -254,6 +236,7 @@ class Catalog:
                 ).hexdigest(),
                 "fingerprint_kind": "file sizes and mtimes, not full content hashes",
             }
+            record = describe(record)
             db.execute(
                 "INSERT OR REPLACE INTO models VALUES(?,?,?)",
                 (model_id, source, json.dumps(record)),
@@ -303,21 +286,10 @@ class Catalog:
                 {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
             ]
             reasons = []
-            if config["model_type"] not in ("qwen2", "qwen3"):
-                reasons.append(
-                    "Native GGUF inference currently supports dense Qwen2 / Qwen2.5 and Qwen3."
-                )
             if not metadata["tokenizer"]:
                 reasons.append("This GGUF has no embedded tokenizer.")
             if metadata["tokenizer"] == "gpt2" and not metadata["has_token_merges"]:
                 reasons.append("This GGUF is missing its tokenizer merge table.")
-            if any(
-                not isinstance(config.get(key), int) or config[key] <= 0
-                for key in ["num_hidden_layers", "num_attention_heads", "hidden_size"]
-            ):
-                reasons.append(
-                    "This GGUF is missing valid Qwen architecture dimensions."
-                )
             record = {
                 "id": model_id,
                 "name": path.stem,
@@ -343,10 +315,12 @@ class Catalog:
                 ).hexdigest(),
                 "fingerprint_kind": "file size and mtime, not a full content hash",
                 "quantization": metadata["quantization"],
+                "gguf_metadata": metadata,
                 "has_chat_template": metadata["has_chat_template"],
                 "inference_backend": "llama.cpp",
                 "attention_backend": "native post-softmax callback",
             }
+            record = describe(record)
             db.execute(
                 "INSERT OR REPLACE INTO models VALUES(?,?,?)",
                 (model_id, str(path), json.dumps(record)),

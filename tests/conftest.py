@@ -85,8 +85,7 @@ def tiny_qwen(tmp_path):
     return folder, model.eval(), tokenizer
 
 
-@pytest.fixture
-def tiny_gguf(tmp_path, tiny_qwen):
+def write_gguf(path, model, architecture="qwen2"):
     import copy
     import re
 
@@ -94,9 +93,7 @@ def tiny_gguf(tmp_path, tiny_qwen):
 
     from dihedra.gguf_reader import ROLE_NAMES
 
-    _, model, _ = tiny_qwen
-    path = tmp_path / "tiny-qwen-q4.gguf"
-    writer = gguf.GGUFWriter(path, "qwen2")
+    writer = gguf.GGUFWriter(path, architecture)
     config = model.config
     writer.add_name("tiny-qwen-q4")
     writer.add_context_length(config.max_position_embeddings)
@@ -149,6 +146,22 @@ def tiny_gguf(tmp_path, tiny_qwen):
             match = re.fullmatch(r"model.layers.(\d+)\.(.*)\.(weight|bias)", name)
             gguf_name = f"blk.{match[1]}.{reversed_roles[match[2]]}.{match[3]}"
         raw = value.detach().numpy().copy()
+        rotary_heads = None
+        if architecture == "llama" and name.endswith(
+            ("q_proj.weight", "k_proj.weight")
+        ):
+            rotary_heads = (
+                config.num_attention_heads
+                if name.endswith("q_proj.weight")
+                else config.num_key_value_heads
+            )
+            raw = (
+                raw.reshape(
+                    rotary_heads, 2, raw.shape[0] // rotary_heads // 2, raw.shape[1]
+                )
+                .swapaxes(1, 2)
+                .reshape(raw.shape)
+            )
         qtype = (
             gguf.GGMLQuantizationType.Q4_0
             if raw.ndim == 2
@@ -156,9 +169,20 @@ def tiny_gguf(tmp_path, tiny_qwen):
         )
         encoded = gguf.quants.quantize(raw, qtype)
         writer.add_tensor(gguf_name, encoded, raw_dtype=qtype)
-        reconstructed[name] = torch.from_numpy(
-            gguf.quants.dequantize(encoded, qtype).copy()
-        )
+        decoded = gguf.quants.dequantize(encoded, qtype).copy()
+        if rotary_heads is not None:
+            decoded = (
+                decoded.reshape(
+                    rotary_heads,
+                    decoded.shape[0] // rotary_heads // 2,
+                    2,
+                    decoded.shape[1],
+                )
+                .swapaxes(1, 2)
+                .reshape(decoded.shape)
+                .copy()
+            )
+        reconstructed[name] = torch.from_numpy(decoded)
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
@@ -167,3 +191,8 @@ def tiny_gguf(tmp_path, tiny_qwen):
     reference.load_state_dict(reconstructed)
     reference.set_attn_implementation("eager")
     return path, reference.eval()
+
+
+@pytest.fixture
+def tiny_gguf(tmp_path, tiny_qwen):
+    return write_gguf(tmp_path / "tiny-qwen-q4.gguf", tiny_qwen[1])

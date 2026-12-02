@@ -1,4 +1,4 @@
-"""One isolated, reusable Qwen worker; durable sequenced generation events."""
+"""One isolated, reusable local model worker; durable sequenced generation events."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import queue
 import threading
 import time
 import uuid
+
+from .config import context_window, generation_defaults
 
 TERMINAL = {"completed", "cancelled", "failed", "interrupted"}
 
@@ -23,6 +25,8 @@ def worker_loop(commands, events, cancelled):
     import torch
     import transformers
     from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from .models import normalized_config, transformer_blocks
 
     torch.set_num_threads(min(8, max(1, __import__("os").cpu_count() or 1)))
     model = tokenizer = None
@@ -44,13 +48,14 @@ def worker_loop(commands, events, cancelled):
         started = time.perf_counter()
         try:
             if request.get("format") == "gguf":
-                from .native_gguf import NativeQwen
+                from .native_gguf import NativeModel
 
                 identity = (
                     request["model_id"],
                     request["fingerprint"],
                     request["capture_attention"],
                     request["device"],
+                    request["context_length"],
                 )
                 emit(
                     "status",
@@ -68,7 +73,7 @@ def worker_loop(commands, events, cancelled):
                         native.close()
                         native = None
                         native_identity = None
-                    native = NativeQwen(request)
+                    native = NativeModel(request)
                     native_identity = identity
                 if cancelled.is_set():
                     emit("cancelled", message="Stopped after loading.")
@@ -132,9 +137,11 @@ def worker_loop(commands, events, cancelled):
                     trust_remote_code=False,
                     use_safetensors=True,
                     dtype=dtype,
-                    attn_implementation="eager"
-                    if request["capture_attention"]
-                    else "sdpa",
+                    **(
+                        {"attn_implementation": "eager"}
+                        if request["capture_attention"]
+                        else {}
+                    ),
                 )
                 model.to(device).eval()
                 loaded = identity
@@ -156,15 +163,21 @@ def worker_loop(commands, events, cancelled):
             encoded = tokenizer(rendered, return_tensors="pt")
             input_ids = encoded["input_ids"].to(device)
             mask = encoded.get("attention_mask", torch.ones_like(input_ids)).to(device)
+            token_types = encoded.get("token_type_ids")
+            if token_types is not None:
+                token_types = token_types.to(device)
             prompt_ids = input_ids[0].tolist()
-            limit = min(
-                4096, int(getattr(model.config, "max_position_embeddings", 4096))
-            )
+            limit = context_window(model.config.to_dict(), request["context_length"])
+            if request["capture_attention"]:
+                from .attention import MAX_ATTENTION_TOKENS
+
+                limit = min(limit, MAX_ATTENTION_TOKENS)
             if len(prompt_ids) + request["max_new_tokens"] > limit:
                 raise ValueError(
                     f"Prompt plus generation exceeds the {limit}-token context budget."
                 )
-            layers = getattr(getattr(model, "model", None), "layers", [])
+            layers = transformer_blocks(model)
+            config = normalized_config(model.config.to_dict())
             attention_writer = None
             if request["capture_attention"]:
                 from .attention import AttentionWriter, attention_budget
@@ -173,13 +186,13 @@ def worker_loop(commands, events, cancelled):
                     len(prompt_ids),
                     request["max_new_tokens"],
                     len(layers),
-                    model.config.num_attention_heads,
+                    config["num_attention_heads"],
                 )
                 attention_writer = AttentionWriter(
                     request["attention_directory"],
                     "Transformers eager attention · actual floating-point execution",
                     range(len(layers)),
-                    model.config.num_attention_heads,
+                    config["num_attention_heads"],
                 )
             captured = {}
             for layer in request["trace_layers"]:
@@ -220,11 +233,13 @@ def worker_loop(commands, events, cancelled):
                     "config_hash": request["config_hash"],
                     "device": device,
                     "dtype": str(next(model.parameters()).dtype),
+                    "context_length": limit,
+                    "requested_context_length": request["context_length"],
                     "torch": torch.__version__,
                     "transformers": transformers.__version__,
                     "python": platform.python_version(),
                     "backend": "transformers",
-                    "attention_backend": "eager" if attention_writer else "sdpa",
+                    "attention_backend": str(model.config._attn_implementation),
                     "seed": request["seed"],
                     "chat_template": request["chat"],
                     "tokenizer_hashes": request["tokenizer_hashes"],
@@ -252,15 +267,22 @@ def worker_loop(commands, events, cancelled):
                         reason = "cancelled"
                         break
                     captured.clear()
-                    result = model(
-                        input_ids=input_ids,
-                        attention_mask=mask,
-                        past_key_values=past,
-                        use_cache=True,
-                        return_dict=True,
-                        output_attentions=bool(attention_writer),
-                    )
-                    past = result.past_key_values
+                    forward = {
+                        "input_ids": input_ids,
+                        "attention_mask": mask,
+                        "use_cache": True,
+                        "return_dict": True,
+                    }
+                    if token_types is not None:
+                        forward["token_type_ids"] = token_types[
+                            :, -input_ids.shape[1] :
+                        ]
+                    if past is not None:
+                        forward["past_key_values"] = past
+                    if attention_writer:
+                        forward["output_attentions"] = True
+                    result = model(**forward)
+                    past = getattr(result, "past_key_values", None)
                     if attention_writer:
                         context = prompt_ids + generated
                         if result.attentions is None or any(
@@ -280,9 +302,12 @@ def worker_loop(commands, events, cancelled):
                                 tokenizer.decode([i], skip_special_tokens=False)
                                 for i in context
                             ],
-                            list(range(len(prompt_ids)))
-                            if step == 0
-                            else [len(context) - 1],
+                            list(
+                                range(
+                                    len(context) - result.attentions[0].shape[-2],
+                                    len(context),
+                                )
+                            ),
                         )
                         emit("attention", step=step, frame=frame)
                     logits = result.logits[0, -1].float()
@@ -347,8 +372,14 @@ def worker_loop(commands, events, cancelled):
                         reason = "eos"
                         break
                     input_ids = torch.tensor(
-                        [[next_id]], dtype=torch.long, device=device
+                        [[next_id]] if past is not None else [prompt_ids + generated],
+                        dtype=torch.long,
+                        device=device,
                     )
+                    if token_types is not None:
+                        token_types = torch.cat(
+                            [token_types, token_types[:, -1:]], dim=1
+                        )
                     mask = torch.cat(
                         [mask, torch.ones((1, 1), device=device, dtype=mask.dtype)],
                         dim=1,
@@ -387,6 +418,7 @@ def worker_loop(commands, events, cancelled):
 class InferenceManager:
     def __init__(self, catalog):
         self.catalog = catalog
+        self.defaults = generation_defaults()
         self.lock = threading.RLock()
         self.active = None
         self.closed = False
@@ -495,19 +527,20 @@ class InferenceManager:
 
         if not model["inference_ready"]:
             raise ValueError(" ".join(model["inference_reasons"]))
-        from .config import env
+        settings = dict(settings)
+        for name, default in self.defaults.items():
+            if settings.get(name) is None:
+                settings[name] = default
+            value = settings[name]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer.")
 
-        gguf = model.get("format") == "gguf"
-        limit_variable = (
-            "DIHEDRA_MAX_GGUF_PARAMETERS"
-            if gguf
-            else "DIHEDRA_MAX_INFERENCE_PARAMETERS"
-        )
-        maximum = int(env(limit_variable, "16000000000" if gguf else "2000000000"))
-        if model["parameters"] > maximum:
-            raise ValueError(
-                f"This model exceeds the configured {maximum:,}-parameter inference limit. Inspection is available. Set {limit_variable} to raise the limit for your hardware."
-            )
+        capabilities = model["capabilities"]
+        if settings["capture_attention"] and not capabilities["attention"]:
+            raise ValueError(capabilities["attention_reason"])
+        if settings["trace_layers"] and not capabilities["activations"]:
+            raise ValueError(capabilities["activations_reason"])
+
         if model.get("format") != "gguf" and (
             hashlib.sha256(
                 (Path(model["directory"]) / "config.json").read_bytes()
@@ -542,12 +575,24 @@ class InferenceManager:
                 "prompt": settings["prompt"],
             }
             hashes = {}
-            for name in [
+            directory = Path(model["directory"])
+            tokenizer_files = {
                 "config.json",
                 "tokenizer.json",
                 "tokenizer_config.json",
                 "chat_template.jinja",
-            ]:
+                "special_tokens_map.json",
+                "spiece.model",
+                "merges.txt",
+                "vocab.json",
+                "vocab.txt",
+            }
+            tokenizer_files.update(
+                p.name
+                for pattern in ("tokenizer*.model", "*.tiktoken")
+                for p in directory.glob(pattern)
+            )
+            for name in sorted(tokenizer_files):
                 p = Path(model["directory"]) / name
                 if p.is_file():
                     hashes[name] = hashlib.sha256(p.read_bytes()).hexdigest()

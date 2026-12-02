@@ -1,0 +1,157 @@
+"""Model discovery and optional inspection adapters, independent of generation."""
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+# These adapters describe observable transformer blocks. Other runtime-supported
+# architectures can still generate without opting into attention/activation capture.
+HF_CAPTURE_FAMILIES = {
+    "qwen2",
+    "qwen3",
+    "llama",
+    "mistral",
+    "gemma",
+    "gemma2",
+    "gemma3_text",
+    "phi",
+    "phi3",
+    "gpt2",
+    "gpt_neox",
+    "gptj",
+    "opt",
+    "bloom",
+    "falcon",
+    "stablelm",
+    "granite",
+}
+GGUF_CAPTURE_FAMILIES = {"qwen2", "qwen3", "llama"}
+BLOCK_PATHS = (
+    "model.layers",
+    "transformer.h",
+    "gpt_neox.layers",
+    "model.decoder.layers",
+    "transformer.blocks",
+    "transformer.layers",
+    "backbone.layers",
+)
+
+
+@lru_cache(maxsize=1)
+def causal_model_types():
+    from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
+
+    return frozenset(MODEL_FOR_CAUSAL_LM_MAPPING_NAMES)
+
+
+def normalized_config(raw):
+    config = dict(raw)
+    aliases = {
+        "hidden_size": ("n_embd", "d_model"),
+        "num_hidden_layers": ("n_layer", "n_layers", "num_layers"),
+        "num_attention_heads": ("n_head", "n_heads", "num_heads"),
+        "max_position_embeddings": ("n_positions", "max_sequence_length", "seq_length"),
+    }
+    for name, alternatives in aliases.items():
+        if config.get(name) is None:
+            for other in alternatives:
+                if config.get(other) is not None:
+                    config[name] = config[other]
+                    break
+    return config
+
+
+def transformer_blocks(model):
+    for path in BLOCK_PATHS:
+        try:
+            blocks = model.get_submodule(path)
+        except AttributeError:
+            continue
+        if hasattr(blocks, "__len__") and hasattr(blocks, "__getitem__"):
+            return blocks
+    return []
+
+
+def describe(record):
+    """Refresh capabilities for new and existing catalog records without rewriting history."""
+    record = dict(record)
+    config = normalized_config(record.get("config", {}))
+    record["config"] = config
+    family = record.get("family", config.get("model_type", "unknown"))
+    directory = Path(record["directory"])
+    gguf = record.get("format") == "gguf"
+    reasons = []
+    if gguf:
+        # Older catalog entries already contain tokenizer validation results.
+        reasons = [
+            reason
+            for reason in record.get("inference_reasons", [])
+            if "Qwen" not in reason
+        ]
+        metadata = record.get("gguf_metadata")
+        if metadata is not None:
+            reasons = []
+            if not metadata["tokenizer"]:
+                reasons.append("This GGUF has no embedded tokenizer.")
+            if metadata["tokenizer"] == "gpt2" and not metadata["has_token_merges"]:
+                reasons.append("This GGUF is missing its tokenizer merge table.")
+        attention = family in GGUF_CAPTURE_FAMILIES
+        activations = False
+        chat = bool(record.get("has_chat_template"))
+    else:
+        if Path(record["source"]).suffix == ".safetensors":
+            reasons.append("Open the complete model folder to enable inference.")
+        if family not in causal_model_types():
+            reasons.append(
+                f"The installed Transformers runtime has no built-in text-generation model for '{family}'."
+            )
+        if not (directory / "config.json").is_file():
+            reasons.append("config.json is missing.")
+        tokenizer_files = (
+            "tokenizer.json",
+            "tokenizer.model",
+            "spiece.model",
+            "vocab.json",
+            "vocab.txt",
+        )
+        if not any(
+            (directory / name).is_file() for name in tokenizer_files
+        ) and not list(directory.glob("*.tiktoken")):
+            reasons.append("Local tokenizer files are missing.")
+        if (
+            not (directory / "model.safetensors").is_file()
+            and not (directory / "model.safetensors.index.json").is_file()
+        ):
+            reasons.append(
+                "A standard model.safetensors or shard index is required for inference."
+            )
+        if config.get("quantization_config"):
+            reasons.append(
+                "Quantized Safetensors inference is not enabled. Use floating-point weights or a compatible GGUF."
+            )
+        attention = family in HF_CAPTURE_FAMILIES and bool(
+            config.get("num_attention_heads")
+        )
+        activations = family in HF_CAPTURE_FAMILIES
+        try:
+            tokenizer_config = json.loads(
+                (directory / "tokenizer_config.json").read_text()
+            )
+            chat = bool(tokenizer_config.get("chat_template"))
+        except (OSError, ValueError, AttributeError):
+            chat = False
+        chat = chat or (directory / "chat_template.jinja").is_file()
+    record["inference_ready"] = not reasons
+    record["inference_reasons"] = reasons
+    record["has_chat_template"] = chat
+    record["capabilities"] = {
+        "attention": attention,
+        "activations": activations,
+        "attention_reason": ""
+        if attention
+        else f"Attention capture has no adapter for '{family}' yet. Generation is independent of capture.",
+        "activations_reason": ""
+        if activations
+        else "Block activation capture has no adapter for this model/runtime.",
+    }
+    return record

@@ -5,6 +5,16 @@ from pathlib import Path
 
 import torch
 from safetensors.torch import save_file
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
+from transformers import (
+    AutoModelForCausalLM,
+    GPT2Config,
+    GPTNeoConfig,
+    LlamaConfig,
+    PreTrainedTokenizerFast,
+)
 
 root = Path(__file__).resolve().parents[1] / ".test-data/fixtures"
 for label, change in [("a", 0), ("b", 2)]:
@@ -35,3 +45,63 @@ for label, change in [("a", 0), ("b", 2)]:
         )
     )
 print("Prepared numerical browser fixtures.")
+
+
+# Small real causal models exercise model-neutral loading and capture capabilities.
+
+raw = Tokenizer(
+    WordLevel(
+        {"[PAD]": 0, "[EOS]": 1, "[UNK]": 2, "Hello": 3, "world": 4}, unk_token="[UNK]"
+    )
+)
+raw.pre_tokenizer = Whitespace()
+tokenizer = PreTrainedTokenizerFast(
+    tokenizer_object=raw, pad_token="[PAD]", eos_token="[EOS]", unk_token="[UNK]"
+)
+for family, config in [
+    (
+        "roomy",
+        LlamaConfig(
+            vocab_size=5,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            max_position_embeddings=8192,
+            eos_token_id=1,
+        ),
+    ),
+    (
+        "gpt2",
+        GPT2Config(
+            vocab_size=5,
+            n_embd=32,
+            n_layer=2,
+            n_head=2,
+            n_positions=128,
+            eos_token_id=1,
+        ),
+    ),
+    (
+        "gpt-neo",
+        GPTNeoConfig(
+            vocab_size=5,
+            hidden_size=32,
+            num_layers=2,
+            num_heads=2,
+            intermediate_size=64,
+            max_position_embeddings=128,
+            attention_types=[[["global"], 2]],
+            eos_token_id=1,
+        ),
+    ),
+]:
+    torch.manual_seed(7)
+    folder = root / f"fixture-{family}"
+    model = AutoModelForCausalLM.from_config(config)
+    if family == "roomy":
+        with torch.no_grad():
+            model.lm_head.weight.zero_()
+    model.save_pretrained(folder)
+    tokenizer.save_pretrained(folder)

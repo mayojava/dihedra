@@ -13,6 +13,13 @@ export interface Model {
   layers: number[];
   dtypes: string[];
   quantization?: string;
+  has_chat_template: boolean;
+  capabilities: {
+    attention: boolean;
+    activations: boolean;
+    attention_reason: string;
+    activations_reason: string;
+  };
   inference_ready: boolean;
   inference_reasons: string[];
   config: {
@@ -105,6 +112,12 @@ export interface Hardware {
   buffer?: string;
 }
 export interface Runtime {
+  generation: {
+    context_length: number;
+    max_new_tokens: number;
+    attention_context_length: number;
+    attention_max_bytes: number;
+  };
   gguf: {
     devices: string[];
     metal: { available: boolean; description?: string; reason?: string };
@@ -138,6 +151,7 @@ export interface Run {
   finish_reason?: string;
 }
 export interface Generation {
+  context_length?: number;
   prompt: string;
   temperature: number;
   top_p: number;

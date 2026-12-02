@@ -16,7 +16,8 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from .attention import AttentionWriter, attention_budget
+from .attention import MAX_ATTENTION_TOKENS, AttentionWriter, attention_budget
+from .config import context_window, generation_defaults
 from .native_runtime import backend_library, device_info, metal_device
 
 
@@ -138,7 +139,7 @@ def native_parameters(callback, device=None):
         api.llama_context_default_params = original_context
 
 
-class NativeQwen:
+class NativeModel:
     def __init__(self, request):
         import llama_cpp
         from llama_cpp import Llama
@@ -166,9 +167,13 @@ class NativeQwen:
                 if requested == "metal":
                     raise ValueError(self.fallback_reason + " Choose CPU or Automatic.")
         config = request["model_config"]
-        self.max_context = min(4096, int(config.get("max_position_embeddings") or 4096))
-        self.layers = list(range(int(config["num_hidden_layers"])))
-        self.heads = int(config["num_attention_heads"])
+        self.context_length = context_window(
+            config,
+            request.get("context_length") or generation_defaults()["context_length"],
+        )
+        self.max_context = self.context_length
+        self.layers = list(range(int(config.get("num_hidden_layers") or 0)))
+        self.heads = int(config.get("num_attention_heads") or 0)
         self.capture = (
             NativeAttention(self.layers, self.heads)
             if request["capture_attention"]
@@ -182,7 +187,7 @@ class NativeQwen:
                 self.devices = devices
                 return Llama(
                     request["gguf_file"],
-                    n_ctx=min(128, self.max_context)
+                    n_ctx=min(MAX_ATTENTION_TOKENS, self.max_context)
                     if self.capture
                     else self.max_context,
                     n_batch=128,
@@ -276,6 +281,10 @@ class NativeQwen:
             "op_offload": self.device == "metal",
             "flash_attention": False,
             "dtype": request["quantization"],
+            "context_length": min(MAX_ATTENTION_TOKENS, self.max_context)
+            if self.capture
+            else self.max_context,
+            "requested_context_length": request["context_length"],
             "attention_backend": "native unfused softmax",
             "attention_capture": bool(writer),
             "activation_capture": False,
@@ -405,3 +414,7 @@ class NativeQwen:
                 else elapsed,
             },
         )
+
+
+# Compatibility for callers using the original Qwen adapter name.
+NativeQwen = NativeModel
