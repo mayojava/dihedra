@@ -4,6 +4,8 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from .profile import loaded_profile
+
 # These adapters describe observable transformer blocks. Other runtime-supported
 # architectures can still generate without opting into attention/activation capture.
 HF_CAPTURE_FAMILIES = {
@@ -154,4 +156,5 @@ def describe(record):
         if activations
         else "Block activation capture has no adapter for this model/runtime.",
     }
+    record["profile"] = loaded_profile(record)
     return record

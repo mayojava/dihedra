@@ -49,6 +49,9 @@ def provider_for(tmp_path, contents, **overrides):
     provider.metadata_json = lambda repo, revision, files, name, maximum=None: (
         json.loads(contents[name])
     )
+    provider.metadata_text = lambda repo, revision, files, name, maximum=None: contents[
+        name
+    ].decode()
     return provider
 
 
@@ -218,6 +221,7 @@ def test_real_http_resume_verified_import_and_durable_history(
 ):
     contents = contents_for(tiny_qwen[0])
     provider = provider_for(tmp_path, contents)
+    provider.api.model_info().tags.append("reasoning")
     catalog = Catalog(tmp_path / "data")
     with file_server(contents) as (base, requests):
         local_metadata(monkeypatch, provider, base, contents)
@@ -244,6 +248,13 @@ def test_real_http_resume_verified_import_and_durable_history(
         assert not partial.exists()
         model = catalog.model(done["model_id"])
         assert model["inference_ready"] and model["family"] == "qwen2"
+        assert model["profile"]["reasoning"]["basis"] == "publisher"
+        assert (
+            Catalog(catalog.data_dir).model(model["id"])["profile"]["reasoning"][
+                "value"
+            ]
+            == "declared"
+        )
         assert "files" not in done
         manager.close()
         restored = HubDownloads(catalog, provider)

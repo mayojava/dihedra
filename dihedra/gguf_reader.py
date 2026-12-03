@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+from functools import lru_cache
 
 import gguf
 import numpy as np
@@ -32,6 +33,43 @@ def canonical_name(name):
         "output_norm.weight": "model.norm.weight",
         "output.weight": "lm_head.weight",
     }.get(name, name)
+
+
+def profile_fields(reader):
+    family_field = reader.get_field("general.architecture")
+    family = family_field.contents() if family_field is not None else "unknown"
+    result = {}
+    for key in (
+        "general.architecture",
+        f"{family}.expert_count",
+        f"{family}.expert_used_count",
+        f"{family}.expert_shared_count",
+        "tokenizer.chat_template",
+    ):
+        item = reader.get_field(key)
+        if item is not None:
+            value = item.contents()
+            if isinstance(value, str) and len(value.encode()) > 256 * 1024:
+                continue
+            if isinstance(value, (str, int, float, bool)):
+                result[key] = value
+    return result
+
+
+@lru_cache(maxsize=16)
+def _cached_profile_fields(path, size, mtime_ns):
+    try:
+        return profile_fields(gguf.GGUFReader(path))
+    except Exception:
+        return {}
+
+
+def read_profile_fields(path):
+    try:
+        stat = path.stat()
+        return dict(_cached_profile_fields(str(path), stat.st_size, stat.st_mtime_ns))
+    except OSError:
+        return {}
 
 
 def inspect_gguf(path, model_id):
@@ -111,6 +149,7 @@ def inspect_gguf(path, model_id):
         label = "mixed"
     metadata = {
         "architecture": architecture,
+        "profile_fields": profile_fields(reader),
         "name": field("general.name", path.stem),
         "quantization": label,
         "tokenizer": field("tokenizer.ggml.model"),

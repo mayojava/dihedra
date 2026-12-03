@@ -1945,3 +1945,191 @@ body > div {
     padding-left: 0;
   }
 }
+
+#dihedra-app .la-profile {
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  background: var(--la-paper);
+  padding: 18px;
+  margin: 18px 0 24px;
+  min-width: 0;
+}
+#dihedra-app .la-profile-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+#dihedra-app .la-profile-heading p {
+  color: var(--la-muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+#dihedra-app .la-profile-heading > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--la-muted);
+  flex-shrink: 0;
+}
+#dihedra-app .la-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+#dihedra-app .la-profile-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--la-line);
+  border-radius: 9px;
+  background: var(--la-bg);
+}
+#dihedra-app .la-profile-cardhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  justify-content: space-between;
+  margin-bottom: 13px;
+}
+#dihedra-app .la-profile-cardhead > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--la-muted);
+  font-size: 10px;
+}
+#dihedra-app .la-profile-cardhead svg {
+  width: 13px;
+  height: 13px;
+}
+#dihedra-app .la-profile-basis {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--la-soft);
+  color: var(--la-accent);
+  font-size: 9px;
+  font-weight: 600;
+}
+#dihedra-app .la-profile-basis[data-basis="unknown"] {
+  color: var(--la-muted);
+}
+#dihedra-app .la-profile-basis[data-basis="conflict"] {
+  color: var(--la-positive);
+}
+#dihedra-app .la-profile-card h3 {
+  font-size: 17px;
+  line-height: 1.4;
+  letter-spacing: -0.3px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile-description {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--la-muted);
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile-evidence {
+  margin-top: 14px;
+  border-top: 1px solid var(--la-line);
+  padding-top: 10px;
+  font-size: 11px;
+}
+#dihedra-app .la-profile-evidence > summary {
+  cursor: pointer;
+  color: var(--la-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+#dihedra-app .la-profile-evidence > summary:focus-visible,
+#dihedra-app .la-profile a:focus-visible {
+  outline: 2px solid var(--la-accent);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+#dihedra-app .la-profile-evidence ol {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 13px;
+}
+#dihedra-app .la-profile-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 8px;
+  margin-bottom: 4px;
+}
+#dihedra-app .la-profile-source strong {
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile-source a {
+  color: var(--la-accent);
+  text-decoration: none;
+}
+#dihedra-app .la-profile-source a:hover {
+  text-decoration: underline;
+}
+#dihedra-app .la-profile-source > span {
+  color: var(--la-muted);
+  font-size: 9px;
+}
+#dihedra-app .la-profile-evidence code {
+  color: var(--la-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile-evidence pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+  font-size: 10px;
+  line-height: 1.7;
+  color: var(--la-ink);
+}
+#dihedra-app .la-profile-evidence > p {
+  font-size: 11px;
+  margin-top: 10px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-profile-note {
+  margin-top: 10px;
+  padding: 9px;
+  background: var(--la-soft);
+  border-radius: 6px;
+  font-size: 10px;
+  color: var(--la-muted);
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile-provenance,
+#dihedra-app .la-profile-footnote {
+  margin-top: 10px;
+  font-size: 10px;
+  color: var(--la-muted);
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-profile--compact {
+  padding: 14px;
+}
+#dihedra-app .la-profile--compact .la-profile-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+#dihedra-app .la-profile--compact .la-profile-card {
+  padding: 12px;
+}
+#dihedra-app .la-profile--compact .la-profile-card h3 {
+  font-size: 15px;
+}
+#dihedra-app .la-profile--compact .la-profile-cardhead {
+  margin-bottom: 8px;
+}
+@media (max-width: 850px) {
+  #dihedra-app .la-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

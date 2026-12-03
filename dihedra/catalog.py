@@ -74,16 +74,16 @@ class Catalog:
             raise KeyError("Tensor not found")
         return json.loads(row["record"])
 
-    def register(self, raw_path: str):
+    def register(self, raw_path: str, *, provenance=None):
         path = Path(raw_path).expanduser().resolve()
         if not path.exists():
             raise ModelError("Path does not exist on the computer running Dihedra.")
         if path.is_file() and path.suffix.lower() == ".gguf":
-            return self.register_gguf(path)
+            return self.register_gguf(path, provenance=provenance)
         if path.is_dir() and not list(path.glob("*.safetensors")):
             ggufs = sorted(path.glob("*.gguf"))
             if len(ggufs) == 1:
-                return self.register_gguf(ggufs[0].resolve())
+                return self.register_gguf(ggufs[0].resolve(), provenance=provenance)
             if len(ggufs) > 1:
                 raise ModelError(
                     "This folder contains several GGUF files. Choose the specific quantization file to open."
@@ -123,7 +123,7 @@ class Catalog:
         source = str(path)
         with self.lock, self.connect() as db:
             existing = db.execute(
-                "SELECT id FROM models WHERE source=?", (source,)
+                "SELECT id, record FROM models WHERE source=?", (source,)
             ).fetchone()
             model_id = existing["id"] if existing else uuid.uuid4().hex
             tensors, fingerprints, seen = [], [], set()
@@ -236,6 +236,19 @@ class Catalog:
                 ).hexdigest(),
                 "fingerprint_kind": "file sizes and mtimes, not full content hashes",
             }
+            previous = json.loads(existing["record"]) if existing else {}
+            inherited = (
+                previous.get("provenance")
+                if all(
+                    previous.get(key) == record.get(key)
+                    for key in ("source_fingerprint", "config_hash")
+                )
+                else None
+            )
+            if provenance is not None or inherited:
+                record["provenance"] = (
+                    provenance if provenance is not None else inherited
+                )
             record = describe(record)
             db.execute(
                 "INSERT OR REPLACE INTO models VALUES(?,?,?)",
@@ -259,12 +272,12 @@ class Catalog:
             )
         return record
 
-    def register_gguf(self, path):
+    def register_gguf(self, path, *, provenance=None):
         from .gguf_reader import inspect_gguf
 
         with self.lock, self.connect() as db:
             existing = db.execute(
-                "SELECT id FROM models WHERE source=?", (str(path),)
+                "SELECT id, record FROM models WHERE source=?", (str(path),)
             ).fetchone()
             model_id = existing["id"] if existing else uuid.uuid4().hex
             try:
@@ -320,6 +333,19 @@ class Catalog:
                 "inference_backend": "llama.cpp",
                 "attention_backend": "native post-softmax callback",
             }
+            previous = json.loads(existing["record"]) if existing else {}
+            inherited = (
+                previous.get("provenance")
+                if all(
+                    previous.get(key) == record.get(key)
+                    for key in ("source_fingerprint", "config_hash")
+                )
+                else None
+            )
+            if provenance is not None or inherited:
+                record["provenance"] = (
+                    provenance if provenance is not None else inherited
+                )
             record = describe(record)
             db.execute(
                 "INSERT OR REPLACE INTO models VALUES(?,?,?)",

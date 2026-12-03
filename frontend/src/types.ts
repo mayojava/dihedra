@@ -5,6 +5,7 @@ export interface Model {
   name: string;
   format: "gguf" | "safetensors";
   family: string;
+  profile?: ModelProfileData;
   directory: string;
   gguf_file?: string;
   parameters: number;
@@ -263,8 +264,10 @@ export interface HubVariant {
   family: string | null;
   attention: boolean | null;
   check: "config" | "runtime";
+  profile?: ModelProfileData;
 }
 export interface HubModel extends HubCard {
+  profile?: ModelProfileData;
   revision: string;
   url: string;
   variants: HubVariant[];
@@ -284,4 +287,29 @@ export interface HubJob {
   files_done: number;
   files_total: number;
   current_file: string | null;
+}
+
+export type ProfileBasis =
+  "checkpoint" | "publisher" | "inferred" | "unknown" | "conflict";
+export interface ProfileEvidence {
+  source: string;
+  field: string;
+  value: string;
+  kind: "checkpoint" | "publisher" | "inferred";
+  url?: string;
+}
+export interface ProfileFact {
+  value: string | null;
+  label: string;
+  summary: string;
+  basis: ProfileBasis;
+  evidence: ProfileEvidence[];
+}
+export interface ModelProfileData {
+  version: number;
+  architecture: ProfileFact;
+  structure: ProfileFact;
+  reasoning: ProfileFact;
+  notes: string[];
+  provenance: { repo_id?: string; revision?: string };
 }

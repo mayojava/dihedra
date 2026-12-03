@@ -29,6 +29,7 @@ from huggingface_hub.utils import build_hf_headers, get_session, validate_repo_i
 
 from .catalog import ModelError
 from .models import HF_CAPTURE_FAMILIES, causal_model_types
+from .profile import MAX_TEMPLATE, build_profile, compact_config, default_template
 
 ACTIVE = {"queued", "downloading", "verifying", "indexing", "cancelling"}
 ASSETS = {
@@ -188,6 +189,13 @@ class HubProvider:
             raise HubError(f"{name} must contain a JSON object.")
         return content
 
+    def metadata_text(self, repo, revision, files, name, maximum=MAX_TEMPLATE):
+        item = file_record(files[name])
+        if item["size"] > maximum:
+            return None
+        path = hf_hub_download(repo, name, revision=revision, cache_dir=self.cache)
+        return Path(path).read_text()
+
     def details(self, repo, revision=None):
         repo_name(repo)
         if revision is not None and not REVISION.fullmatch(revision):
@@ -199,6 +207,86 @@ class HubProvider:
             if not info.sha or not REVISION.fullmatch(info.sha):
                 raise HubError("Could not pin this model to a Hub revision.")
             files = {s.rfilename: s for s in info.siblings or []}
+            card = info.card_data.to_dict() if info.card_data else {}
+            card_tags = (
+                [
+                    tag
+                    for tag in card.get("tags", [])
+                    if tag in ("reasoning", "reasoning-model", "non-reasoning")
+                ]
+                if isinstance(card.get("tags"), list)
+                else []
+            )
+            provenance = {
+                "repo_id": repo,
+                "revision": info.sha,
+                "hub_tags": [
+                    tag
+                    for tag in (info.tags or [])
+                    if tag in ("reasoning", "reasoning-model", "non-reasoning")
+                    and tag not in card_tags
+                ],
+                "card": {
+                    "tags": card_tags,
+                    **{
+                        key: card[key]
+                        for key in ("reasoning", "is_reasoning_model")
+                        if type(card.get(key)) is bool
+                    },
+                },
+            }
+            config, config_error, template, template_source, profile_notes = (
+                {},
+                None,
+                None,
+                "tokenizer_config.json",
+                [],
+            )
+            if "config.json" in files:
+                try:
+                    config = self.metadata_json(repo, info.sha, files, "config.json")
+                except Exception as exc:
+                    config_error = exc
+                    profile_notes.append(
+                        "config.json could not be inspected; classification may be incomplete."
+                    )
+            provenance["config"] = compact_config(config)
+            try:
+                if "chat_template.jinja" in files:
+                    template_source = "chat_template.jinja"
+                    template = self.metadata_text(
+                        repo, info.sha, files, template_source
+                    )
+                elif "tokenizer_config.json" in files:
+                    tokenizer = self.metadata_json(
+                        repo, info.sha, files, "tokenizer_config.json", 2 * 1024**2
+                    )
+                    template = default_template(tokenizer.get("chat_template"))
+            except Exception:
+                profile_notes.append(
+                    "Chat template could not be inspected; thinking controls are unknown."
+                )
+
+            def preview_profile(format):
+                return build_profile(
+                    config,
+                    source="Hugging Face config.json",
+                    kind="publisher" if format == "gguf" else "checkpoint",
+                    template=template,
+                    template_source=template_source,
+                    provenance=provenance,
+                    notes=[
+                        *profile_notes,
+                        *(
+                            [
+                                "GGUF preview uses repository declarations. Embedded architecture and expert metadata are checked after download."
+                            ]
+                            if format == "gguf"
+                            else []
+                        ),
+                    ],
+                )
+
             variants = []
             for name in sorted(files):
                 if not name.lower().endswith(".gguf"):
@@ -227,6 +315,7 @@ class HubProvider:
                         "family": None,
                         "attention": None,
                         "check": "runtime",
+                        "profile": preview_profile("gguf"),
                     }
                 )
             if "model.safetensors" in files or "model.safetensors.index.json" in files:
@@ -236,7 +325,8 @@ class HubProvider:
                 try:
                     if "config.json" not in files:
                         raise HubError("config.json is missing.")
-                    config = self.metadata_json(repo, info.sha, files, "config.json")
+                    if config_error:
+                        raise config_error
                     family = config.get("model_type")
                     if family not in causal_model_types():
                         reasons.append(
@@ -312,6 +402,7 @@ class HubProvider:
                         "family": family,
                         "attention": family in HF_CAPTURE_FAMILIES,
                         "check": "config",
+                        "profile": preview_profile("safetensors"),
                     },
                 )
             return {
@@ -319,6 +410,12 @@ class HubProvider:
                 "revision": info.sha,
                 "variants": variants,
                 "url": f"https://huggingface.co/{repo}",
+                "provenance": provenance,
+                "profile": preview_profile(
+                    "safetensors"
+                    if any(v["format"] == "safetensors" for v in variants)
+                    else "gguf"
+                ),
             }
         except Exception as exc:
             raise HubError(hub_error(exc)) from exc
@@ -520,9 +617,11 @@ class HubDownloads:
                     "format": variant["format"],
                     "created_at": time.time(),
                     "files": variant["files"],
+                    "provenance": details.get("provenance"),
                     "model_id": None,
                 }
                 self.jobs[job["id"]] = job
+            job["provenance"] = details.get("provenance")
             self._launch(job)
             return self.public(job)
 
@@ -643,7 +742,7 @@ class HubDownloads:
                 raise DownloadCancelled()
             self._update(job, status="indexing", current_file=None)
             source = folder / job["variant_id"] if job["format"] == "gguf" else folder
-            model = self.catalog.register(str(source))
+            model = self.catalog.register(str(source), provenance=job.get("provenance"))
             self._update(
                 job, status="completed", model_id=model["id"], path=str(source)
             )

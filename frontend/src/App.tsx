@@ -15,6 +15,7 @@ import { Attention } from "./components/Attention";
 import { Compare } from "./components/Compare";
 import { Query } from "./components/Query";
 import { ModelDialog } from "./components/ModelDialog";
+import { ModelProfile } from "./components/ModelProfile";
 import type { View } from "./types";
 
 const titles: Record<View, [string, string, string]> = {
@@ -202,6 +203,9 @@ function Shell() {
             Quantized GGUF · Values are dequantized from stored blocks. A
             separate output head can increase the stored-element count.
           </p>
+          {model && (
+            <ModelProfile id="loaded-model-profile" profile={model.profile} />
+          )}
           <section
             id="welcome"
             className="la-welcome"

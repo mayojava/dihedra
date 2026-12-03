@@ -14,6 +14,7 @@ from transformers import (
     GPTNeoConfig,
     LlamaConfig,
     PreTrainedTokenizerFast,
+    Qwen3MoeConfig,
 )
 
 root = Path(__file__).resolve().parents[1] / ".test-data/fixtures"
@@ -105,3 +106,36 @@ for family, config in [
             model.lm_head.weight.zero_()
     model.save_pretrained(folder)
     tokenizer.save_pretrained(folder)
+
+# Real, small MoE weights make profile checks independent of model-name guesses.
+
+profile_folder = root / "fixture-profile-moe"
+AutoModelForCausalLM.from_config(
+    Qwen3MoeConfig(
+        vocab_size=5,
+        hidden_size=32,
+        intermediate_size=64,
+        moe_intermediate_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=16,
+        num_experts=4,
+        num_experts_per_tok=2,
+        max_position_embeddings=128,
+    )
+).save_pretrained(profile_folder)
+tokenizer.save_pretrained(profile_folder)
+(profile_folder / "chat_template.jinja").write_text(
+    "{% if enable_thinking is defined and enable_thinking %}<think>{% endif %}"
+    "{% for message in messages %}{{ message['content'] }}{% endfor %}"
+)
+unknown_folder = root / "fixture-profile-unknown"
+unknown_folder.mkdir(parents=True, exist_ok=True)
+save_file({"weight": torch.zeros(2, 3)}, unknown_folder / "model.safetensors")
+(unknown_folder / "config.json").write_text(
+    json.dumps(
+        {"model_type": "custom_unclassified", "architectures": ["AmazingReasoningMoE"]}
+    )
+)
+(unknown_folder / "chat_template.jinja").write_text("<think></think>")

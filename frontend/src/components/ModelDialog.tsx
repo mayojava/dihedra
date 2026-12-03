@@ -192,7 +192,7 @@ export function ModelDialog() {
         if (event.key === "Tab") {
           const focusable = [
             ...(dialog.current?.querySelectorAll<HTMLElement>(
-              "button,input,select,a[href],[tabindex='0']",
+              "button,input,select,summary,a[href],[tabindex='0']",
             ) || []),
           ].filter(
             (el) =>

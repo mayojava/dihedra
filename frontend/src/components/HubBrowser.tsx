@@ -11,6 +11,7 @@ import { api, message, terminal } from "../api";
 import { useDihedra } from "../workspace";
 import type { HubCard, HubJob, HubModel, Model } from "../types";
 import { ErrorMessage } from "./common";
+import { ModelProfile } from "./ModelProfile";
 
 const bytes = (value: number) => {
   if (!value) return "0 B";
@@ -508,6 +509,11 @@ export function HubBrowser({
                         <strong>{bytes(variant.size)}</strong>
                         <span>download size</span>
                       </div>
+                      <ModelProfile
+                        id="hub-model-profile"
+                        compact
+                        profile={variant.profile || detail.profile}
+                      />
                       <div className="la-hub-capabilities">
                         <div>
                           <span
@@ -583,11 +589,18 @@ export function HubBrowser({
                   )}
                 </>
               ) : (
-                <p className="la-hub-note">
-                  No supported single-file GGUF or complete Safetensors
-                  checkpoint found. Try the original floating-point model or a
-                  GGUF conversion.
-                </p>
+                <>
+                  <ModelProfile
+                    id="hub-model-profile"
+                    compact
+                    profile={detail.profile}
+                  />
+                  <p className="la-hub-note">
+                    No supported single-file GGUF or complete Safetensors
+                    checkpoint found. Try the original floating-point model or a
+                    GGUF conversion.
+                  </p>
+                </>
               )}
             </>
           ) : (

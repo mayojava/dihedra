@@ -9,6 +9,7 @@ It reads **GGUF** and **Safetensors** checkpoints. Generation uses the installed
 | Workspace | What you can do |
 | --- | --- |
 | **Model browser** | Search Hugging Face, choose a GGUF quantization or complete Safetensors checkpoint, download with progress, and open it directly. |
+| **Model Profile** | See architecture, dense/MoE structure, reasoning declarations or template controls, and the evidence behind each label. |
 | **Explore** | Browse layers and tensors, view weight heatmaps and numeric values, inspect individual weights and quantization bytes, and slice higher-rank tensors. |
 | **Query** | Filter tensors by name, component, layer, and size. Scan for statistics and large absolute values, then jump to their coordinates. |
 | **Playground** | Stream local generation, adjust sampling settings, inspect generated tokens and candidate probabilities, cancel runs, and reopen saved results. |
@@ -76,6 +77,12 @@ A Safetensors inference folder needs `config.json`, local tokenizer assets (for 
 Opening a local path reads the original files without copying them. Uploading files copies them into app storage. If a folder contains multiple GGUF files, select the particular file you want to open.
 
 Generation, attention capture, and activation capture are separate capabilities. The model loader detects them and disables unavailable capture controls without blocking generation. Models without chat templates use raw prompts. The bundled Qwen download is an optional starter checkpoint.
+
+The **Model Profile** panel appears for loaded models and selected Hub checkpoints. Expand **View evidence** under any label to inspect the exact metadata field and its source. Badges distinguish **Checkpoint metadata**, **Publisher-declared**, **Inferred**, **Unknown**, and conflicting declarations. MoE profiles include expert counts and experts selected per token when declared. Missing expert fields alone do not establish that a model is dense.
+
+Reasoning labels use explicit metadata declarations and statically parsed chat-template controls. Model names and `<think>` delimiters alone do not establish reasoning support; absence of evidence remains **Unknown**. A detected `enable_thinking` conditional indicates a template formatting control, not a benchmark of reasoning quality or a verified runtime toggle. This feature does not add thinking controls or expert-routing capture.
+
+GGUF previews use available repository declarations until the file is downloaded; loaded GGUF profiles read selected embedded header fields. Hub source metadata and the inspected revision are retained with new downloads for offline attribution. Older library entries gain profiles from their local metadata without a catalog migration. Classification and actual runtime/capture availability remain separate.
 
 To capture attention on a model with a supported capture adapter:
 
