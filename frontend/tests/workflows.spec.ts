@@ -380,3 +380,49 @@ test("configures context and generates more than 256 output tokens", async ({
     "Turn off attention capture",
   );
 });
+
+test("configures longer real Metal attention capture and restores its budgets", async ({
+  page,
+}) => {
+  test.skip(!existsSync(gguf), "Set DIHEDRA_E2E_GGUF to a local trained GGUF.");
+  await page.goto("/");
+  await openPath(page, gguf);
+  await page.locator("[data-nav=playground]").click();
+  await page.locator("#device").selectOption("metal");
+  await page.locator("#temperature").fill("0");
+  await page.locator("#capture-attention").check();
+  await page.locator("#attention-max-tokens").fill("512");
+  await page.locator("#attention-memory-mib").fill("128");
+  await page.locator("#max-tokens").fill("2");
+  await page.locator("#prompt").fill("Hello ".repeat(130));
+  await expect(page.locator("#context-budget")).toContainText("512");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-status")).toContainText("Complete", {
+    timeout: 90000,
+  });
+  const rid = (await page.locator("#export").getAttribute("href"))!.split(
+    "/",
+  )[3];
+  const run = await (await page.request.get(`/api/runs/${rid}`)).json();
+  expect(run.metrics.prompt_tokens).toBeGreaterThan(128);
+  expect(run.manifest.device).toBe("metal");
+  expect(run.manifest.attention_context_length).toBe(512);
+  expect(run.manifest.attention_max_bytes).toBe(128 * 1024 ** 2);
+  await page.locator("#inspect-attention").click();
+  await expect(page.locator("#attention-phase")).toContainText("Metal / MTL0");
+  expect(
+    Math.abs(
+      Number(await page.locator("#attention-row-sum").textContent()) - 1,
+    ),
+  ).toBeLessThan(1e-5);
+  await page.locator("[data-nav=playground]").click();
+  await page.locator("#attention-memory-mib").fill("1");
+  await page.locator("#run").click();
+  await expect(page.locator("#run-error")).toContainText("budget", {
+    timeout: 30000,
+  });
+  await page.locator("#run-history").selectOption(rid);
+  await expect(page.locator("#attention-max-tokens")).toHaveValue("512");
+  await expect(page.locator("#attention-memory-mib")).toHaveValue("128");
+  await expect(page.locator("#capture-attention")).toBeChecked();
+});

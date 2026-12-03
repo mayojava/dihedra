@@ -151,6 +151,8 @@ export interface Run {
   finish_reason?: string;
 }
 export interface Generation {
+  attention_context_length?: number;
+  attention_max_bytes?: number;
   context_length?: number;
   prompt: string;
   temperature: number;

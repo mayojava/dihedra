@@ -68,7 +68,7 @@ Generation, attention capture, and activation capture are separate capabilities.
 To capture attention on a model with a supported capture adapter:
 
 1. Open a supported model and switch to **Playground**.
-2. Select a device, enter a short prompt, and enable **Capture attention**. Keep the prompt, chat-template tokens, and requested output within **128 tokens**.
+2. Select a device, enter a short prompt, and enable **Capture attention**. Set **Attention token limit** and **Attention memory (MiB)** for the run. The token budget includes the prompt, chat template, and requested output.
 3. Generate, then switch to **Attention**.
 4. Choose a query token, layer, and head. Select a matrix cell or key token to inspect its probability.
 5. Reopen the saved run later or use **Download attention arrays** to export it.
@@ -113,7 +113,7 @@ Explicit **Apple Metal** selection reports an error if Metal is unavailable. Act
 - One inference run executes at a time.
 - Set **Context window** and **Max new tokens** per run in the Playground. Their defaults are **4,096** and **64** respectively; both are configurable. Prompt and output must fit within the requested window and the model's declared context limit.
 - There is no parameter-count or model-upload size cap. Model loading is limited by the runtime, available memory, and disk space. Larger context windows also increase memory use.
-- Attention capture is limited to **128 total tokens** and **64 MiB** of retained arrays. It adds overhead and disables flash attention. The final sampled token has an attention query only if a subsequent forward pass evaluates it.
+- Attention capture defaults to **128 total tokens** and **64 MiB** of uncompressed retained arrays. Both budgets are configurable per run and through environment defaults. It adds overhead and disables flash attention. The final sampled token has an attention query only if a subsequent forward pass evaluates it.
 - Tensor scans are capped at **20 million elements**; larger tensors remain accessible through bounded tiles.
 - Quantized GGUF values are decoded stored weights. Stored element counts may differ from nominal parameter counts, particularly when an output head is stored separately.
 - Checkpoint comparison requires matching tensor names, shapes, and axes. Automatic alignment across formats is not implemented.
@@ -128,6 +128,8 @@ Explicit **Apple Metal** selection reports an error if Metal is unavailable. Act
 | `DIHEDRA_PYTHON` | Detected Python 3.12/3.13 | Python executable used to create the virtual environment. |
 | `DIHEDRA_CONTEXT_LENGTH` | `4096` | Default total context window, overridable per run. |
 | `DIHEDRA_MAX_NEW_TOKENS` | `64` | Default maximum new tokens, overridable per run. |
+| `DIHEDRA_ATTENTION_CONTEXT_LENGTH` | `128` | Default prompt + output token budget for attention capture. |
+| `DIHEDRA_ATTENTION_MEMORY_MIB` | `64` | Default budget for uncompressed retained attention arrays, in MiB. |
 
 The token settings are defaults, not application ceilings. The old `DIHEDRA_MAX_INFERENCE_PARAMETERS` and `DIHEDRA_MAX_GGUF_PARAMETERS` settings are no longer used. Legacy `LATTICE_*` names for active settings remain accepted, with `DIHEDRA_*` taking precedence.
 
@@ -144,7 +146,18 @@ To change token defaults, restart the server with the desired settings:
 DIHEDRA_CONTEXT_LENGTH=32768 DIHEDRA_MAX_NEW_TOKENS=4096 ./start.sh
 ```
 
-You can override both values in the Playground without restarting. The UI shows the effective token budget after applying the model's declared context limit. **Turn off attention capture for long-context generation**; full attention capture retains its separate 128-token and 64 MiB limits. Run exports record requested and effective context lengths. For GGUF, changing context length reloads the native context and KV cache.
+You can override both values in the Playground without restarting. The UI shows the effective token budget after applying the model's declared context limit. For longer captures, raise **Attention token limit** and **Attention memory (MiB)**, or disable capture for ordinary generation. Run exports record requested and effective context lengths plus capture budgets. For GGUF, changing context or capture budgets reloads the native context and callback.
+
+For example, to start with a 1,024-token capture budget and a 2 GiB capture-array budget:
+
+```bash
+./stop.sh
+DIHEDRA_ATTENTION_CONTEXT_LENGTH=1024 DIHEDRA_ATTENTION_MEMORY_MIB=2048 ./start.sh
+```
+
+The general **Context window** and the model's declared context limit still apply. Capture arrays grow roughly quadratically: an upper-bound estimate for ordinary cached decoding is `layers × query_heads × total_tokens² × 4` bytes. Dihedra checks the estimate before the forward pass and enforces cumulative uncompressed array bytes while saving frames. GGUF capture also bounds raw native tensors and derives prefill batching from the configured budget.
+
+The capture-array budget does not include model weights, KV cache, computation buffers, or temporary copies; those need additional RAM/GPU memory. Compressed ZIP size can be much smaller than the uncompressed arrays counted against the budget. Run JSON and attention ZIP manifests retain the configured budgets; saved runs restore their capture settings. The API accepts `attention_context_length` in tokens and `attention_max_bytes` in bytes.
 
 By default, `.dihedra/` contains `catalog.sqlite`, `models/`, `imports/`, and `runs/`. Lifecycle state and `server.log` remain in the project's `.dihedra/` even when you configure a different data directory. Environments, dependencies, models, and saved runs are excluded from Git.
 

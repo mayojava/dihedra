@@ -25,6 +25,8 @@ export function Playground() {
     top_p: 0.95,
     max_new_tokens: 64,
     context_length: 4096,
+    attention_context_length: 128,
+    attention_max_bytes: 64 * 1024 ** 2,
     seed: 42,
     device: "auto",
     chat: true,
@@ -39,6 +41,10 @@ export function Playground() {
     setForm((old) => ({
       ...old,
       context_length: runtime?.generation.context_length ?? 4096,
+      attention_context_length:
+        runtime?.generation.attention_context_length ?? 128,
+      attention_max_bytes:
+        runtime?.generation.attention_max_bytes ?? 64 * 1024 ** 2,
       max_new_tokens: runtime?.generation.max_new_tokens ?? 64,
       capture_attention:
         Boolean(model?.capabilities.attention) &&
@@ -57,6 +63,8 @@ export function Playground() {
     model?.id,
     runtime?.generation.context_length,
     runtime?.generation.max_new_tokens,
+    runtime?.generation.attention_context_length,
+    runtime?.generation.attention_max_bytes,
   ]);
   useEffect(() => {
     if (runs.run) {
@@ -85,7 +93,14 @@ export function Playground() {
     Number.isFinite(declaredContext) && declaredContext > 0
       ? Math.min(requestedContext, declaredContext)
       : requestedContext;
-  const attentionContext = runtime?.generation.attention_context_length ?? 128;
+  const attentionContext =
+    form.attention_context_length ??
+    runtime?.generation.attention_context_length ??
+    128;
+  const attentionBytes =
+    form.attention_max_bytes ??
+    runtime?.generation.attention_max_bytes ??
+    64 * 1024 ** 2;
   const effectiveContext = form.capture_attention
     ? Math.min(modelContext, attentionContext)
     : modelContext;
@@ -273,8 +288,42 @@ export function Playground() {
               title={model?.capabilities.attention_reason}
               onChange={(e) => update("capture_attention", e.target.checked)}
             />
-            Capture attention · up to {n(attentionContext)} total tokens
+            Capture attention
           </label>
+          <div className="la-controls" hidden={!form.capture_attention}>
+            <label>
+              Attention token limit
+              <input
+                id="attention-max-tokens"
+                type="number"
+                min={1}
+                step={1}
+                value={attentionContext}
+                onChange={(e) =>
+                  update("attention_context_length", +e.target.value)
+                }
+              />
+            </label>
+            <label>
+              Attention memory (MiB)
+              <input
+                id="attention-memory-mib"
+                type="number"
+                min={1}
+                step={1}
+                value={attentionBytes / 1024 ** 2}
+                onChange={(e) =>
+                  update("attention_max_bytes", +e.target.value * 1024 ** 2)
+                }
+              />
+            </label>
+          </div>
+          <p className="la-small la-muted" hidden={!form.capture_attention}>
+            This budget covers uncompressed retained capture arrays. Model
+            weights, KV cache, temporary copies, and runtime buffers use
+            additional memory. Longer captures grow roughly quadratically with
+            token count.
+          </p>
           <p className="la-small la-muted" style={{ margin: "6px 0 0" }}>
             {model?.capabilities.attention
               ? "Saving attention adds overhead. Turn capture off for faster generation."
@@ -284,7 +333,7 @@ export function Playground() {
             This run can use {n(effectiveContext)} tokens for prompt and output
             combined.
             {form.capture_attention
-              ? " Turn off attention capture to use longer contexts."
+              ? " Turn off attention capture to use longer contexts, or raise its token and memory budgets."
               : declaredContext > 0 && requestedContext > declaredContext
                 ? " Limited by the model’s declared context window."
                 : " Larger context windows use more memory."}

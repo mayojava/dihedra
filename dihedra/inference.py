@@ -56,6 +56,12 @@ def worker_loop(commands, events, cancelled):
                     request["capture_attention"],
                     request["device"],
                     request["context_length"],
+                    request["attention_context_length"]
+                    if request["capture_attention"]
+                    else None,
+                    request["attention_max_bytes"]
+                    if request["capture_attention"]
+                    else None,
                 )
                 emit(
                     "status",
@@ -169,9 +175,7 @@ def worker_loop(commands, events, cancelled):
             prompt_ids = input_ids[0].tolist()
             limit = context_window(model.config.to_dict(), request["context_length"])
             if request["capture_attention"]:
-                from .attention import MAX_ATTENTION_TOKENS
-
-                limit = min(limit, MAX_ATTENTION_TOKENS)
+                limit = min(limit, request["attention_context_length"])
             if len(prompt_ids) + request["max_new_tokens"] > limit:
                 raise ValueError(
                     f"Prompt plus generation exceeds the {limit}-token context budget."
@@ -179,20 +183,25 @@ def worker_loop(commands, events, cancelled):
             layers = transformer_blocks(model)
             config = normalized_config(model.config.to_dict())
             attention_writer = None
+            estimated_attention_bytes = None
             if request["capture_attention"]:
                 from .attention import AttentionWriter, attention_budget
 
-                attention_budget(
+                estimated_attention_bytes = attention_budget(
                     len(prompt_ids),
                     request["max_new_tokens"],
                     len(layers),
                     config["num_attention_heads"],
+                    max_tokens=request["attention_context_length"],
+                    max_bytes=request["attention_max_bytes"],
                 )
                 attention_writer = AttentionWriter(
                     request["attention_directory"],
                     "Transformers eager attention · actual floating-point execution",
                     range(len(layers)),
                     config["num_attention_heads"],
+                    max_tokens=request["attention_context_length"],
+                    max_bytes=request["attention_max_bytes"],
                 )
             captured = {}
             for layer in request["trace_layers"]:
@@ -249,6 +258,9 @@ def worker_loop(commands, events, cancelled):
                     },
                     "trace_layers": request["trace_layers"],
                     "attention_capture": bool(attention_writer),
+                    "attention_context_length": request["attention_context_length"],
+                    "attention_max_bytes": request["attention_max_bytes"],
+                    "attention_estimated_bytes": estimated_attention_bytes,
                 },
             )
             generator = torch.Generator(device="cpu").manual_seed(request["seed"])

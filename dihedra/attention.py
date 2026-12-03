@@ -8,20 +8,44 @@ from pathlib import Path
 
 import numpy as np
 
-MAX_ATTENTION_TOKENS = 128
-MAX_ATTENTION_BYTES = 64 * 1024**2
+from .config import generation_defaults
 
 
-def attention_budget(prompt_tokens, generated_tokens, layers, heads):
-    total = prompt_tokens + generated_tokens
-    if total > MAX_ATTENTION_TOKENS:
+def capture_limits(max_tokens=None, max_bytes=None):
+    defaults = generation_defaults()
+    max_tokens = (
+        defaults["attention_context_length"] if max_tokens is None else max_tokens
+    )
+    max_bytes = defaults["attention_max_bytes"] if max_bytes is None else max_bytes
+    for name, value in [
+        ("attention_context_length", max_tokens),
+        ("attention_max_bytes", max_bytes),
+    ]:
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
+    return max_tokens, max_bytes
+
+
+def attention_budget(
+    prompt_tokens, generated_tokens, layers, heads, *, max_tokens=None, max_bytes=None
+):
+    max_tokens, max_bytes = capture_limits(max_tokens, max_bytes)
+    if layers <= 0 or heads <= 0:
         raise ValueError(
-            f"Attention capture supports at most {MAX_ATTENTION_TOKENS} prompt + output tokens. "
-            "Shorten the prompt/output or turn off attention capture."
+            "Attention capture needs at least one capturable layer and head."
+        )
+    total = prompt_tokens + generated_tokens
+    if total > max_tokens:
+        raise ValueError(
+            f"Attention capture supports at most {max_tokens} prompt + output tokens with the current settings. "
+            "Raise the attention token limit, shorten the prompt/output, or turn off capture."
         )
     estimate = layers * heads * total**2 * 4
-    if estimate > MAX_ATTENTION_BYTES:
-        raise ValueError("All-layer attention would exceed the 64 MiB capture budget.")
+    if estimate > max_bytes:
+        raise ValueError(
+            f"Estimated all-layer attention needs {estimate / 1024**2:.2f} MiB, exceeding the {max_bytes / 1024**2:g} MiB capture budget. "
+            "Raise the attention memory budget or reduce prompt/output tokens."
+        )
     return estimate
 
 
@@ -40,7 +64,10 @@ def validate_attention(array, positions):
 
 
 class AttentionWriter:
-    def __init__(self, directory, source, layers, heads):
+    def __init__(
+        self, directory, source, layers, heads, *, max_tokens=None, max_bytes=None
+    ):
+        self.max_tokens, self.max_bytes = capture_limits(max_tokens, max_bytes)
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.layers, self.heads = list(layers), heads
@@ -53,6 +80,10 @@ class AttentionWriter:
             "frames": [],
             "tokens": [],
             "dtype": "float32",
+            "capture_limits": {
+                "context_length": self.max_tokens,
+                "max_bytes": self.max_bytes,
+            },
             "description": "Post-softmax probabilities from the actual forward pass; no head averaging.",
         }
 
@@ -66,6 +97,17 @@ class AttentionWriter:
         *,
         tensor_devices=None,
     ):
+        if len(token_ids) > self.max_tokens:
+            raise ValueError(
+                f"Attention frame exceeds its {self.max_tokens}-token capture limit."
+            )
+        frame_bytes = (
+            len(self.layers) * self.heads * len(query_positions) * len(token_ids) * 4
+        )
+        if self.bytes + frame_bytes > self.max_bytes:
+            raise ValueError(
+                f"The attention capture would exceed its {self.max_bytes / 1024**2:g} MiB array budget."
+            )
         stored = {}
         for layer in self.layers:
             array = np.ascontiguousarray(arrays[layer], dtype=np.float32)
@@ -75,16 +117,12 @@ class AttentionWriter:
                 )
             validate_attention(array, query_positions)
             stored[f"layer_{layer}"] = array
-        self.bytes += sum(array.nbytes for array in stored.values())
-        if self.bytes > MAX_ATTENTION_BYTES:
-            raise ValueError(
-                "The attention capture exceeded its 64 MiB artifact budget."
-            )
         filename = f"frame-{step:04d}.npz"
         temporary = self.directory / f".{filename}.tmp"
         with temporary.open("wb") as stream:
             np.savez_compressed(stream, **stored)
         os.replace(temporary, self.directory / filename)
+        self.bytes += frame_bytes
         frame = {
             "step": step,
             "file": filename,

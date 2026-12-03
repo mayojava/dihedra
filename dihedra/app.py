@@ -25,12 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .attention import (
-    MAX_ATTENTION_BYTES,
-    MAX_ATTENTION_TOKENS,
-    read_head,
-    read_manifest,
-)
+from .attention import read_head, read_manifest
 from .catalog import Catalog, ModelError
 from .config import env
 from .inference import TERMINAL, InferenceManager
@@ -64,6 +59,8 @@ class RunRequest(StrictModel):
     prompt: str = Field(min_length=1)
     max_new_tokens: int | None = Field(default=None, ge=1, strict=True)
     context_length: int | None = Field(default=None, ge=1, strict=True)
+    attention_context_length: int | None = Field(default=None, ge=1, strict=True)
+    attention_max_bytes: int | None = Field(default=None, ge=1, strict=True)
     temperature: float = Field(default=0.7, ge=0, le=2)
     top_p: float = Field(default=0.95, gt=0, le=1)
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
@@ -177,11 +174,7 @@ def create_app(data_dir=None):
 
         return {
             "gguf": capabilities(),
-            "generation": {
-                **manager.defaults,
-                "attention_context_length": MAX_ATTENTION_TOKENS,
-                "attention_max_bytes": MAX_ATTENTION_BYTES,
-            },
+            "generation": dict(manager.defaults),
         }
 
     @app.post("/api/models")

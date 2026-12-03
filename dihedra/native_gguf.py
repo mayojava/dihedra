@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes as C
 import hashlib
+import math
 import os
 import re
 import time
@@ -16,7 +17,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from .attention import MAX_ATTENTION_TOKENS, AttentionWriter, attention_budget
+from .attention import AttentionWriter, attention_budget, capture_limits
 from .config import context_window, generation_defaults
 from .native_runtime import backend_library, device_info, metal_device
 
@@ -31,13 +32,16 @@ class TensorPrefix(C.Structure):
 
 
 class NativeAttention:
-    def __init__(self, layers, heads):
+    def __init__(self, layers, heads, *, max_tokens=None, max_bytes=None):
         import llama_cpp
 
         if llama_cpp.__version__ != "0.3.38":
             raise ValueError(
                 "Native attention requires the pinned llama-cpp-python 0.3.38 ABI."
             )
+        self.max_tokens, self.max_bytes = capture_limits(max_tokens, max_bytes)
+        self.max_context = self.max_tokens
+        self.frame_bytes = 0
         self.library = backend_library()
         self.layers = set(layers)
         self.heads = heads
@@ -49,6 +53,11 @@ class NativeAttention:
         self.callback = llama_cpp.ggml_backend_sched_eval_callback(self.evaluate)
 
     def begin(self, keys, queries):
+        if not 0 < queries <= keys <= self.max_tokens:
+            raise ValueError(
+                "Native attention exceeds its configured capture token budget."
+            )
+        self.frame_bytes = 0
         self.keys = keys
         self.queries = queries
         self.arrays = {}
@@ -75,16 +84,24 @@ class NativeAttention:
                 or shape[3] != 1
                 or shape[2] != self.heads
                 or shape[1] != self.queries
-                or not self.keys <= shape[0] <= 4096
+                or not self.keys <= shape[0] <= self.max_context
             ):
                 raise ValueError(f"Unsupported native attention layout {shape}.")
             if (
                 stride[:3] != (4, shape[0] * 4, shape[0] * shape[1] * 4)
                 or size != np.prod(shape) * 4
-                or size > 16 * 1024**2
             ):
                 raise ValueError(
                     "Native attention is not a bounded contiguous float32 tensor."
+                )
+            if size > self.max_bytes:
+                raise ValueError(
+                    f"Native attention buffer needs {size / 1024**2:.2f} MiB, exceeding the {self.max_bytes / 1024**2:g} MiB capture budget."
+                )
+            retained_bytes = self.heads * self.queries * self.keys * 4
+            if self.frame_bytes + retained_bytes > self.max_bytes:
+                raise ValueError(
+                    "Native attention tensors exceed the configured capture array budget."
                 )
             buffer = np.empty(size // 4, dtype=np.float32)
             self.library.ggml_backend_tensor_get(
@@ -93,6 +110,7 @@ class NativeAttention:
             self.arrays[int(match[1])] = buffer.reshape(shape[::-1])[
                 0, :, :, : self.keys
             ].copy()
+            self.frame_bytes += retained_bytes
             buft = self.library.ggml_backend_buffer_get_type(tensor.buffer)
             device = self.library.ggml_backend_buft_get_device(buft)
             buffer_name = self.library.ggml_backend_buft_name(buft).decode()
@@ -172,12 +190,31 @@ class NativeModel:
             request.get("context_length") or generation_defaults()["context_length"],
         )
         self.max_context = self.context_length
+        self.attention_tokens, self.attention_bytes = capture_limits(
+            request.get("attention_context_length"), request.get("attention_max_bytes")
+        )
+        self.capture_context = min(self.max_context, self.attention_tokens)
         self.layers = list(range(int(config.get("num_hidden_layers") or 0)))
         self.heads = int(config.get("num_attention_heads") or 0)
         self.capture = (
-            NativeAttention(self.layers, self.heads)
+            NativeAttention(
+                self.layers,
+                self.heads,
+                max_tokens=self.capture_context,
+                max_bytes=self.attention_bytes,
+            )
             if request["capture_attention"]
             else None
+        )
+
+        capture_batch = max(
+            1,
+            min(
+                self.capture_context,
+                math.isqrt(
+                    self.attention_bytes // max(1, len(self.layers) * self.heads * 4)
+                ),
+            ),
         )
 
         def load(device):
@@ -187,11 +224,9 @@ class NativeModel:
                 self.devices = devices
                 return Llama(
                     request["gguf_file"],
-                    n_ctx=min(MAX_ATTENTION_TOKENS, self.max_context)
-                    if self.capture
-                    else self.max_context,
-                    n_batch=128,
-                    n_ubatch=128,
+                    n_ctx=self.capture_context if self.capture else self.max_context,
+                    n_batch=capture_batch if self.capture else 128,
+                    n_ubatch=capture_batch if self.capture else 128,
                     n_threads=min(8, os.cpu_count() or 1),
                     n_threads_batch=min(8, os.cpu_count() or 1),
                     n_gpu_layers=-1 if device else 0,
@@ -212,6 +247,8 @@ class NativeModel:
             )
             pointer = None
             self.model = load(None)
+        if self.capture:
+            self.capture.max_context = self.model.n_ctx()
         self.device = "metal" if pointer else "cpu"
         self.hardware = (
             device_info(pointer) if pointer else {"name": "CPU", "backend": "CPU"}
@@ -254,15 +291,23 @@ class NativeModel:
                 f"Prompt plus generation exceeds the {self.max_context}-token model context budget."
             )
         writer = None
+        estimated_attention_bytes = None
         if self.capture:
-            attention_budget(
-                len(prompt_ids), request["max_new_tokens"], len(self.layers), self.heads
+            estimated_attention_bytes = attention_budget(
+                len(prompt_ids),
+                request["max_new_tokens"],
+                len(self.layers),
+                self.heads,
+                max_tokens=self.attention_tokens,
+                max_bytes=self.attention_bytes,
             )
             writer = AttentionWriter(
                 request["attention_directory"],
                 f"llama.cpp native quantized execution · {self.hardware.get('description', self.hardware['name'])} · {self.device.upper()} · post-softmax callback",
                 self.layers,
                 self.heads,
+                max_tokens=self.attention_tokens,
+                max_bytes=self.attention_bytes,
             )
         manifest = {
             "model_id": request["model_id"],
@@ -281,12 +326,15 @@ class NativeModel:
             "op_offload": self.device == "metal",
             "flash_attention": False,
             "dtype": request["quantization"],
-            "context_length": min(MAX_ATTENTION_TOKENS, self.max_context)
+            "context_length": self.capture_context
             if self.capture
             else self.max_context,
             "requested_context_length": request["context_length"],
             "attention_backend": "native unfused softmax",
             "attention_capture": bool(writer),
+            "attention_context_length": self.attention_tokens,
+            "attention_max_bytes": self.attention_bytes,
+            "attention_estimated_bytes": estimated_attention_bytes,
             "activation_capture": False,
             "seed": request["seed"],
             "chat_template_sha256": hashlib.sha256(template.encode()).hexdigest()
@@ -335,6 +383,9 @@ class NativeModel:
                     list(range(len(context))) if step == 0 else [len(context) - 1],
                     tensor_devices=self.capture.tensor_devices,
                 )
+                # Arrays are durable now; keep the warm model without retaining
+                # a potentially large CPU capture until the next decode/run.
+                self.capture.arrays.clear()
                 emit("attention", step=step, frame=frame)
             logits = (
                 np.ctypeslib.as_array(model._ctx.get_logits(), shape=(model.n_vocab(),))

@@ -12,9 +12,11 @@ def env(name, default=None):
 def generation_defaults():
     """Startup defaults, overridable per run; neither setting is a hard ceiling."""
     values = {}
-    for field, variable, default in [
-        ("context_length", "DIHEDRA_CONTEXT_LENGTH", 4096),
-        ("max_new_tokens", "DIHEDRA_MAX_NEW_TOKENS", 64),
+    for field, variable, default, multiplier in [
+        ("context_length", "DIHEDRA_CONTEXT_LENGTH", 4096, 1),
+        ("max_new_tokens", "DIHEDRA_MAX_NEW_TOKENS", 64, 1),
+        ("attention_context_length", "DIHEDRA_ATTENTION_CONTEXT_LENGTH", 128, 1),
+        ("attention_max_bytes", "DIHEDRA_ATTENTION_MEMORY_MIB", 64, 1024**2),
     ]:
         raw = env(variable, str(default))
         try:
@@ -25,7 +27,7 @@ def generation_defaults():
             raise ValueError(
                 f"{variable} must be a positive integer; got {raw!r}."
             ) from exc
-        values[field] = value
+        values[field] = value * multiplier
     return values
 
 
