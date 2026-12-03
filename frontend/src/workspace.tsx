@@ -62,6 +62,9 @@ function useWorkspaceState() {
   const [loading, setLoading] = useState(true);
   const [booted, setBooted] = useState(false);
   const [modal, setModal] = useState(false);
+  const [modelDialogTab, setModelDialogTab] = useState<"local" | "hub">(
+    "local",
+  );
   const [downloadRequested, setDownloadRequested] = useState(0);
   const [toast, setToast] = useState("");
   const [scanRevision, setScanRevision] = useState(0);
@@ -242,6 +245,12 @@ function useWorkspaceState() {
     booted,
     modal,
     setModal,
+    modelDialogTab,
+    setModelDialogTab,
+    openModels: (tab: "local" | "hub" = "local") => {
+      setModelDialogTab(tab);
+      setModal(true);
+    },
     downloadRequested,
     requestDownload: () => {
       setModal(true);

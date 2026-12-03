@@ -1,5 +1,6 @@
 import {
   Database,
+  Search,
   FolderOpen,
   GitCompareArrows,
   MessageSquare,
@@ -61,10 +62,9 @@ function Shell() {
     loading,
     toast,
     notify,
-    setModal,
+    openModels,
     chooseModel,
     runs,
-    requestDownload,
   } = useDihedra();
   const title = titles[view],
     config = model?.config;
@@ -117,9 +117,16 @@ function Shell() {
         </span>
         <button
           className="la-button"
+          id="browse-models"
+          onClick={() => openModels("hub")}
+        >
+          <Search aria-hidden="true" /> Browse models
+        </button>
+        <button
+          className="la-button"
           id="open-model"
           disabled={loading && !model}
-          onClick={() => setModal(true)}
+          onClick={() => openModels()}
         >
           <FolderOpen aria-hidden="true" />
           Open model
@@ -215,16 +222,16 @@ function Shell() {
               <button
                 className="la-button la-primary"
                 id="welcome-open"
-                onClick={() => setModal(true)}
+                onClick={() => openModels()}
               >
                 Open a model →
               </button>
               <button
                 className="la-button"
                 id="welcome-download"
-                onClick={requestDownload}
+                onClick={() => openModels("hub")}
               >
-                Download Qwen 0.5B · ~1 GB
+                Browse Hugging Face →
               </button>
             </div>
           </section>

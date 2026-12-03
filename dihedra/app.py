@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -28,6 +28,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .attention import read_head, read_manifest
 from .catalog import Catalog, ModelError
 from .config import env
+from .hub import HubDownloads
 from .inference import TERMINAL, InferenceManager
 
 STATIC = Path(__file__).parent / "static"
@@ -80,12 +81,19 @@ class DownloadRequest(StrictModel):
     format: Literal["safetensors", "gguf"] = "safetensors"
 
 
+class HubDownloadRequest(StrictModel):
+    repo_id: str = Field(min_length=1, max_length=200)
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    variant_id: str = Field(min_length=1, max_length=1024)
+
+
 def create_app(data_dir=None):
     data = Path(
         data_dir or env("DIHEDRA_DATA_DIR", Path(__file__).parent.parent / ".dihedra")
     ).resolve()
     catalog = Catalog(data)
     manager = InferenceManager(catalog)
+    hub = HubDownloads(catalog)
     token = secrets.token_urlsafe(32)
     download = {"status": "idle"}
     download_lock = threading.Lock()
@@ -93,11 +101,13 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         yield
+        hub.close()
         manager.close()
 
     app = FastAPI(title="Dihedra", version="0.1.0", lifespan=lifespan)
     app.state.catalog = catalog
     app.state.manager = manager
+    app.state.hub = hub
     app.state.token = token
     app.add_middleware(
         TrustedHostMiddleware,
@@ -166,6 +176,39 @@ def create_app(data_dir=None):
     @app.get("/api/models")
     def models():
         return catalog.models()
+
+    @app.get("/api/hub/search")
+    def hub_search(
+        q: str = Query(default="", max_length=200),
+        format: Literal["all", "gguf", "safetensors"] = "all",
+        sort: Literal["downloads", "lastModified"] = "downloads",
+        offset: int = Query(default=0, ge=0, le=10000),
+    ):
+        return hub.provider.search(q.strip(), format, sort, offset)
+
+    @app.get("/api/hub/model")
+    def hub_model(repo_id: str = Query(max_length=200), revision: str | None = None):
+        return hub.provider.details(repo_id, revision)
+
+    @app.get("/api/hub/downloads")
+    def hub_downloads():
+        return hub.list()
+
+    @app.post("/api/hub/downloads")
+    def hub_download_start(body: HubDownloadRequest):
+        return hub.start(body.repo_id, body.revision, body.variant_id)
+
+    @app.get("/api/hub/downloads/{job_id}")
+    def hub_download(job_id: str):
+        return hub.get(job_id)
+
+    @app.post("/api/hub/downloads/{job_id}/cancel")
+    def hub_download_cancel(job_id: str):
+        return hub.cancel(job_id)
+
+    @app.post("/api/hub/downloads/{job_id}/retry")
+    def hub_download_retry(job_id: str):
+        return hub.retry(job_id)
 
     @app.get("/api/runtime")
     @lru_cache(maxsize=1)

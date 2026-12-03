@@ -1,0 +1,669 @@
+"""Hub discovery and durable, revision-pinned model downloads.
+
+Only data files used by the local loaders are selected. No repository code is run.
+Downloads go directly to app storage (not a second full Hugging Face weight cache).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+import shutil
+import threading
+import time
+import uuid
+from itertools import islice
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
+
+import requests
+from huggingface_hub import HfApi, hf_hub_download, hf_hub_url
+from huggingface_hub.errors import (
+    GatedRepoError,
+    HfHubHTTPError,
+    RepositoryNotFoundError,
+)
+from huggingface_hub.utils import build_hf_headers, get_session, validate_repo_id
+
+from .catalog import ModelError
+from .models import HF_CAPTURE_FAMILIES, causal_model_types
+
+ACTIVE = {"queued", "downloading", "verifying", "indexing", "cancelling"}
+ASSETS = {
+    "config.json",
+    "generation_config.json",
+    "tokenizer.json",
+    "tokenizer.model",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "added_tokens.json",
+    "vocab.json",
+    "vocab.txt",
+    "merges.txt",
+    "spiece.model",
+    "chat_template.jinja",
+}
+TOKENIZERS = {
+    "tokenizer.json",
+    "tokenizer.model",
+    "spiece.model",
+    "vocab.json",
+    "vocab.txt",
+}
+REVISION = re.compile(r"^[0-9a-f]{40}$")
+HTTP_LARGE_FILE_BYTES = 48 * 1024**3
+HTTP_RANGE_BYTES = 64 * 1024**2
+SPLIT_GGUF = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.I)
+
+
+class HubError(ModelError):
+    pass
+
+
+class DownloadCancelled(Exception):
+    pass
+
+
+def hub_error(exc):
+    """Keep credentials and signed CDN URLs out of durable jobs/API errors."""
+    if isinstance(exc, ModelError):
+        return str(exc)
+    if isinstance(exc, (GatedRepoError, RepositoryNotFoundError)):
+        return (
+            "Model unavailable or access required. Open its Hugging Face page, accept "
+            "any license/access terms, then run `.venv/bin/hf auth login` on this computer "
+            "(or restart Dihedra with HF_TOKEN). Retry after access is granted."
+        )
+    if isinstance(exc, HfHubHTTPError):
+        code = exc.response.status_code if exc.response is not None else None
+        if code in (401, 403):
+            return "Hugging Face access denied. Accept the model's terms and use `hf auth login` or HF_TOKEN, then retry."
+        if code == 429:
+            return "Hugging Face rate limit reached. Wait a little, then retry."
+    if isinstance(exc, requests.RequestException):
+        return "Could not reach Hugging Face or its download server. Check your connection and retry."
+    if isinstance(exc, OSError):
+        return "Could not write model files. Check free disk space and data-directory permissions, then retry."
+    return "The Hub request or model validation failed. Check this checkpoint's format and try another variant."
+
+
+def repo_name(value):
+    try:
+        validate_repo_id(value)
+    except ValueError as exc:
+        raise HubError(
+            "Use a Hugging Face model ID such as Qwen/Qwen2.5-0.5B-Instruct."
+        ) from exc
+    return value
+
+
+def safe_file(value):
+    path = PurePosixPath(value)
+    if (
+        not value
+        or path.is_absolute()
+        or ".." in path.parts
+        or "\\" in value
+        or any(part in ("", ".") or len(part) > 200 for part in value.split("/"))
+    ):
+        raise HubError("The repository contains an unsafe filename.")
+    return value
+
+
+def file_record(sibling):
+    name = safe_file(sibling.rfilename)
+    lfs = sibling.lfs
+    checksum = getattr(lfs, "sha256", None) if lfs else None
+    if sibling.size is None or sibling.size < 0:
+        raise HubError(
+            "The Hub has not provided file sizes. Try this repository again later."
+        )
+    digest = checksum or sibling.blob_id
+    if not isinstance(digest, str) or not re.fullmatch(
+        r"[0-9a-f]{40}|[0-9a-f]{64}", digest
+    ):
+        raise HubError(
+            "The Hub has not provided file checksums. Try this repository again later."
+        )
+    return {"name": name, "size": sibling.size, "digest": digest}
+
+
+def card_summary(info):
+    card = info.card_data.to_dict() if info.card_data else {}
+    tags = info.tags or []
+    license = card.get("license")
+    if not isinstance(license, str) and not (
+        isinstance(license, list) and all(isinstance(item, str) for item in license)
+    ):
+        license = None
+    return {
+        "repo_id": info.id,
+        "downloads": info.downloads or 0,
+        "likes": info.likes or 0,
+        "gated": bool(info.gated),
+        "task": info.pipeline_tag,
+        "license": license,
+        "formats": [fmt for fmt in ("gguf", "safetensors") if fmt in tags],
+    }
+
+
+class HubProvider:
+    def __init__(self, data_dir):
+        self.cache = Path(data_dir) / "hf-cache"
+        self.api = HfApi()
+
+    def search(self, query="", format="all", sort="downloads", offset=0, limit=12):
+        try:
+            # Exact IDs also find gated/private repositories available to this login.
+            if "/" in query and offset == 0:
+                info = self.api.model_info(repo_name(query.strip()), timeout=20)
+                return {"items": [card_summary(info)], "next_offset": None}
+            results = self.api.list_models(
+                search=query or None,
+                pipeline_tag="text-generation",
+                filter=None if format == "all" else format,
+                sort=sort,
+                direction=-1,
+                limit=offset + limit + 1,
+                full=True,
+                cardData=True,
+            )
+            items = list(islice(results, offset, offset + limit + 1))
+            return {
+                "items": [card_summary(m) for m in items[:limit]],
+                "next_offset": offset + limit if len(items) > limit else None,
+            }
+        except Exception as exc:
+            raise HubError(hub_error(exc)) from exc
+
+    def metadata_json(self, repo, revision, files, name, maximum=16 * 1024**2):
+        item = file_record(files[name])
+        if item["size"] > maximum:
+            raise HubError(f"{name} is too large to inspect safely.")
+        path = hf_hub_download(repo, name, revision=revision, cache_dir=self.cache)
+        content = json.loads(Path(path).read_text())
+        if not isinstance(content, dict):
+            raise HubError(f"{name} must contain a JSON object.")
+        return content
+
+    def details(self, repo, revision=None):
+        repo_name(repo)
+        if revision is not None and not REVISION.fullmatch(revision):
+            raise HubError("Choose a complete Hub commit revision.")
+        try:
+            info = self.api.model_info(
+                repo, revision=revision, files_metadata=True, timeout=20
+            )
+            if not info.sha or not REVISION.fullmatch(info.sha):
+                raise HubError("Could not pin this model to a Hub revision.")
+            files = {s.rfilename: s for s in info.siblings or []}
+            variants = []
+            for name in sorted(files):
+                if not name.lower().endswith(".gguf"):
+                    continue
+                reasons = []
+                if SPLIT_GGUF.search(name):
+                    reasons.append(
+                        "Split GGUF checkpoints are not supported. Choose a single-file quantization."
+                    )
+                if any(part in name.lower() for part in ("mmproj", "projector")):
+                    reasons.append(
+                        "A projection file is not a standalone language model."
+                    )
+                if info.pipeline_tag and info.pipeline_tag != "text-generation":
+                    reasons.append("Dihedra currently runs text-generation models.")
+                item = file_record(files[name])
+                variants.append(
+                    {
+                        "id": name,
+                        "label": name,
+                        "format": "gguf",
+                        "size": item["size"],
+                        "files": [item],
+                        "compatible": not reasons,
+                        "reasons": reasons,
+                        "family": None,
+                        "attention": None,
+                        "check": "runtime",
+                    }
+                )
+            if "model.safetensors" in files or "model.safetensors.index.json" in files:
+                names = {"config.json"}
+                reasons = []
+                family = None
+                try:
+                    if "config.json" not in files:
+                        raise HubError("config.json is missing.")
+                    config = self.metadata_json(repo, info.sha, files, "config.json")
+                    family = config.get("model_type")
+                    if family not in causal_model_types():
+                        reasons.append(
+                            f"No built-in Transformers text loader for '{family}'. Custom model code is not executed."
+                        )
+                    if config.get("quantization_config"):
+                        reasons.append(
+                            "Quantized Safetensors inference is not enabled. Choose GGUF or floating-point weights."
+                        )
+                    if info.pipeline_tag and info.pipeline_tag != "text-generation":
+                        reasons.append(
+                            "This repository is not a text-generation model."
+                        )
+                    if "model.safetensors.index.json" in files:
+                        names.add("model.safetensors.index.json")
+                        index = self.metadata_json(
+                            repo,
+                            info.sha,
+                            files,
+                            "model.safetensors.index.json",
+                            128 * 1024**2,
+                        )
+                        shards = set(index.get("weight_map", {}).values())
+                        if not shards or len(shards) > 1024:
+                            raise HubError(
+                                "Missing or unsupported Safetensors shard index."
+                            )
+                        for shard in shards:
+                            safe_file(shard)
+                            if (
+                                shard not in files
+                                or not shard.endswith(".safetensors")
+                                or "/" in shard
+                            ):
+                                raise HubError(
+                                    "The shard index references a missing or unsupported weight file."
+                                )
+                        names.update(shards)
+                    else:
+                        names.add("model.safetensors")
+                    names.update(
+                        name
+                        for name in files
+                        if name in ASSETS
+                        or ("/" not in name and name.endswith(".tiktoken"))
+                    )
+                    names.update(
+                        name
+                        for name in files
+                        if name.startswith("chat_templates/")
+                        and name.endswith(".jinja")
+                    )
+                    if not (
+                        TOKENIZERS & names
+                        or any(n.endswith(".tiktoken") for n in names)
+                    ):
+                        reasons.append("Local tokenizer assets are missing.")
+                except Exception as exc:
+                    reasons.append(hub_error(exc))
+                selected = [
+                    file_record(files[name]) for name in sorted(names) if name in files
+                ]
+                variants.insert(
+                    0,
+                    {
+                        "id": "safetensors",
+                        "label": "Complete Safetensors checkpoint",
+                        "format": "safetensors",
+                        "size": sum(f["size"] for f in selected),
+                        "files": selected,
+                        "compatible": not reasons,
+                        "reasons": reasons,
+                        "family": family,
+                        "attention": family in HF_CAPTURE_FAMILIES,
+                        "check": "config",
+                    },
+                )
+            return {
+                **card_summary(info),
+                "revision": info.sha,
+                "variants": variants,
+                "url": f"https://huggingface.co/{repo}",
+            }
+        except Exception as exc:
+            raise HubError(hub_error(exc)) from exc
+
+    def transfer(self, repo, revision, item, partial, report, cancelled):
+        """Resume verified-revision bytes; bounded ranges also support >50GB LFS files."""
+        from huggingface_hub import get_hf_file_metadata
+
+        url = hf_hub_url(repo, item["name"], revision=revision)
+        metadata = get_hf_file_metadata(url, timeout=20)
+        if metadata.size != item["size"] or metadata.commit_hash != revision:
+            raise HubError(
+                "Remote file metadata changed. Inspect the repository again before downloading."
+            )
+        headers = build_hf_headers()
+        headers["Accept-Encoding"] = "identity"
+        # Never forward a Hub credential to a signed CDN host.
+        if urlparse(metadata.location).netloc != urlparse(url).netloc:
+            headers.pop("authorization", None)
+        total = item["size"]
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        offset = partial.stat().st_size if partial.exists() else 0
+        if offset >= total:
+            partial.unlink(
+                missing_ok=True
+            )  # A full but invalid partial must be fetched again.
+            offset = 0
+        report(offset)
+        # Large LFS objects require bounded Range requests at the storage bridge.
+        range_size = HTTP_RANGE_BYTES if total > HTTP_LARGE_FILE_BYTES else total
+        with partial.open("ab") as stream:
+            while offset < total:
+                if cancelled.is_set():
+                    raise DownloadCancelled()
+                end = min(total, offset + range_size) - 1
+                request_headers = {**headers, "Range": f"bytes={offset}-{end}"}
+                with get_session().get(
+                    metadata.location,
+                    headers=request_headers,
+                    stream=True,
+                    timeout=(15, 20),
+                ) as response:
+                    from huggingface_hub.utils import hf_raise_for_status
+
+                    hf_raise_for_status(response)
+                    if response.status_code == 206:
+                        match = re.fullmatch(
+                            r"bytes (\d+)-(\d+)/(\d+)",
+                            response.headers.get("Content-Range", ""),
+                        )
+                        if not match or tuple(map(int, match.groups())) != (
+                            offset,
+                            end,
+                            total,
+                        ):
+                            raise HubError(
+                                "Download server returned an unexpected byte range. Retry this download."
+                            )
+                    elif response.status_code == 200 and end == total - 1:
+                        stream.seek(0)
+                        stream.truncate()
+                        offset = 0
+                        report(0)
+                    else:
+                        raise HubError(
+                            "Download server did not support the requested byte range."
+                        )
+                    before = offset
+                    for chunk in response.iter_content(chunk_size=256 * 1024):
+                        if cancelled.is_set():
+                            raise DownloadCancelled()
+                        if chunk:
+                            if offset + len(chunk) > end + 1:
+                                raise HubError(
+                                    "Download exceeded the expected file size."
+                                )
+                            stream.write(chunk)
+                            offset += len(chunk)
+                            report(offset)
+                    if offset <= before or offset != end + 1:
+                        raise HubError(
+                            "Download ended early. Retry to resume the partial file."
+                        )
+
+
+def verify(path, item, cancelled):
+    if not path.is_file() or path.stat().st_size != item["size"]:
+        return False
+    digest = item["digest"]
+    hasher = hashlib.sha256() if len(digest) == 64 else hashlib.sha1()
+    if len(digest) == 40:
+        hasher.update(f"blob {item['size']}\0".encode())
+    with path.open("rb") as stream:
+        while chunk := stream.read(4 * 1024**2):
+            if cancelled.is_set():
+                raise DownloadCancelled()
+            hasher.update(chunk)
+    return hasher.hexdigest() == digest
+
+
+class HubDownloads:
+    def __init__(self, catalog, provider=None):
+        self.catalog = catalog
+        self.provider = provider or HubProvider(catalog.data_dir)
+        self.directory = catalog.data_dir / "downloads"
+        self.directory.mkdir(exist_ok=True)
+        self.lock = threading.RLock()
+        self.jobs = {}
+        self.thread = None
+        self.cancelled = threading.Event()
+        self.closing = False
+        self.last_saved = 0.0
+        for path in self.directory.glob("*.json"):
+            try:
+                job = json.loads(path.read_text())
+                if job["status"] in ACTIVE:
+                    job.update(
+                        status="interrupted",
+                        error="Server stopped. Resume to continue this pinned revision.",
+                    )
+                self.jobs[job["id"]] = job
+            except (OSError, ValueError, KeyError):
+                continue
+
+    def _save(self, job):
+        path = self.directory / f"{job['id']}.json"
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(job))
+        temporary.replace(path)
+
+    def _update(self, job, persist=True, **values):
+        with self.lock:
+            job.update(values, updated_at=time.time())
+            if persist:
+                self._save(job)
+
+    def list(self):
+        with self.lock:
+            return [
+                self.public(job)
+                for job in sorted(
+                    self.jobs.values(), key=lambda j: j["created_at"], reverse=True
+                )
+            ]
+
+    def public(self, job):
+        return copy.deepcopy({k: v for k, v in job.items() if k != "files"})
+
+    def get(self, job_id):
+        with self.lock:
+            if job_id not in self.jobs:
+                raise KeyError("Download not found")
+            return self.public(self.jobs[job_id])
+
+    def _ensure_idle(self):
+        if self.closing:
+            raise HubError("The server is stopping.")
+        if self.thread and self.thread.is_alive():
+            raise HubError(
+                "A model download is already running. Wait for it or cancel it first."
+            )
+
+    def start(self, repo, revision, variant_id):
+        # Resolve/check before creating a job; never accept filenames/URLs from the client.
+        details = self.provider.details(repo, revision)
+        variant = next((v for v in details["variants"] if v["id"] == variant_id), None)
+        if not variant or not variant["compatible"]:
+            raise HubError("Choose a compatible variant from the model details.")
+        with self.lock:
+            self._ensure_idle()
+            for old in self.jobs.values():
+                if (old["repo_id"], old["revision"], old["variant_id"]) == (
+                    repo,
+                    details["revision"],
+                    variant_id,
+                ):
+                    if old["status"] == "completed":
+                        try:
+                            self.catalog.model(old["model_id"])
+                            folder = self._folder(old)
+                            # A removed shard must not leave a completed but unusable job.
+                            if all(
+                                (folder / item["name"]).is_file()
+                                and (folder / item["name"]).stat().st_size
+                                == item["size"]
+                                for item in old["files"]
+                            ):
+                                return self.public(old)
+                        except KeyError:
+                            pass
+                    job = old
+                    break
+            else:
+                job = {
+                    "id": uuid.uuid4().hex,
+                    "repo_id": repo,
+                    "revision": details["revision"],
+                    "variant_id": variant_id,
+                    "format": variant["format"],
+                    "created_at": time.time(),
+                    "files": variant["files"],
+                    "model_id": None,
+                }
+                self.jobs[job["id"]] = job
+            self._launch(job)
+            return self.public(job)
+
+    def _launch(self, job):
+        self.cancelled = threading.Event()
+        self._update(
+            job,
+            status="queued",
+            error=None,
+            downloaded_bytes=0,
+            total_bytes=sum(f["size"] for f in job["files"]),
+            files_done=0,
+            files_total=len(job["files"]),
+            current_file=None,
+        )
+        self.thread = threading.Thread(
+            target=self._run, args=(job, self.cancelled), daemon=True
+        )
+        self.thread.start()
+
+    def retry(self, job_id):
+        with self.lock:
+            self.get(job_id)
+            self._ensure_idle()
+            job = self.jobs[job_id]
+            self._launch(job)
+            return self.public(job)
+
+    def cancel(self, job_id):
+        with self.lock:
+            self.get(job_id)
+            job = self.jobs[job_id]
+            if job["status"] in ACTIVE:
+                self.cancelled.set()
+                self._update(job, status="cancelling")
+            return self.public(job)
+
+    def _folder(self, job):
+        identity = hashlib.sha256(
+            f"{job['repo_id']}@{job['revision']}".encode()
+        ).hexdigest()[:20]
+        return self.catalog.data_dir / "models" / "hub" / identity
+
+    def _run(self, job, cancelled):
+        completed_bytes = 0
+        try:
+            folder = self._folder(job)
+            remaining = sum(item["size"] for item in job["files"])
+            folder.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(folder).free < remaining:
+                # Existing complete/partial files consume part of the planned size already.
+                needed = sum(
+                    max(
+                        0,
+                        item["size"]
+                        - min(
+                            item["size"],
+                            max(
+                                (folder / item["name"]).stat().st_size
+                                if (folder / item["name"]).exists()
+                                else 0,
+                                (folder / (item["name"] + ".incomplete")).stat().st_size
+                                if (folder / (item["name"] + ".incomplete")).exists()
+                                else 0,
+                            ),
+                        ),
+                    )
+                    for item in job["files"]
+                )
+                if shutil.disk_usage(folder).free < needed:
+                    raise HubError(
+                        "Not enough free disk space for this checkpoint. Free space and resume, or choose a smaller variant."
+                    )
+            for index, item in enumerate(job["files"]):
+                if cancelled.is_set():
+                    raise DownloadCancelled()
+                name = safe_file(item["name"])
+                target = folder / name
+                partial = folder / (name + ".incomplete")
+                self._update(
+                    job, status="verifying", current_file=name, files_done=index
+                )
+                if not verify(target, item, cancelled):
+                    if not verify(partial, item, cancelled):
+                        self._update(job, status="downloading")
+
+                        def report(amount, base=completed_bytes, size=item["size"]):
+                            now = time.monotonic()
+                            save = now - self.last_saved >= 0.5
+                            self._update(
+                                job,
+                                persist=save,
+                                downloaded_bytes=base + min(amount, size),
+                            )
+                            if save:
+                                self.last_saved = now
+
+                        self.provider.transfer(
+                            job["repo_id"],
+                            job["revision"],
+                            item,
+                            partial,
+                            report,
+                            cancelled,
+                        )
+                        self._update(job, status="verifying")
+                        if not verify(partial, item, cancelled):
+                            partial.unlink(missing_ok=True)
+                            raise HubError(
+                                "File checksum did not match the pinned Hub revision. Retry to download it again."
+                            )
+                    partial.replace(target)
+                completed_bytes += item["size"]
+                self._update(
+                    job, downloaded_bytes=completed_bytes, files_done=index + 1
+                )
+            if cancelled.is_set():
+                raise DownloadCancelled()
+            self._update(job, status="indexing", current_file=None)
+            source = folder / job["variant_id"] if job["format"] == "gguf" else folder
+            model = self.catalog.register(str(source))
+            self._update(
+                job, status="completed", model_id=model["id"], path=str(source)
+            )
+        except Exception as exc:
+            status = (
+                "interrupted"
+                if self.closing
+                else "cancelled"
+                if cancelled.is_set()
+                else "failed"
+            )
+            self._update(
+                job,
+                status=status,
+                error=None if status == "cancelled" else hub_error(exc),
+            )
+
+    def close(self):
+        with self.lock:
+            self.closing = True
+            self.cancelled.set()
+        if self.thread:
+            self.thread.join(timeout=2)

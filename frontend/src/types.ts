@@ -243,3 +243,45 @@ export type Download = {
   model_id?: string;
   error?: string;
 };
+
+export interface HubCard {
+  repo_id: string;
+  downloads: number;
+  likes: number;
+  gated: boolean;
+  task: string | null;
+  license: string | string[] | null;
+  formats: string[];
+}
+export interface HubVariant {
+  id: string;
+  label: string;
+  format: "gguf" | "safetensors";
+  size: number;
+  compatible: boolean;
+  reasons: string[];
+  family: string | null;
+  attention: boolean | null;
+  check: "config" | "runtime";
+}
+export interface HubModel extends HubCard {
+  revision: string;
+  url: string;
+  variants: HubVariant[];
+}
+export interface HubJob {
+  id: string;
+  repo_id: string;
+  revision: string;
+  variant_id: string;
+  format: string;
+  status: string;
+  error: string | null;
+  model_id: string | null;
+  path?: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  files_done: number;
+  files_total: number;
+  current_file: string | null;
+}

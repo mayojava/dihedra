@@ -1522,3 +1522,426 @@ body > div {
     min-height: 44px;
   }
 }
+
+/* Hub browser: local checkpoint selection, with a persistent download shelf. */
+#dihedra-app .la-dialog.la-dialog--hub {
+  width: 1080px;
+  max-height: 90dvh;
+  padding: 26px;
+}
+#dihedra-app .la-dialog--hub > h2 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+}
+#dihedra-app .la-model-tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--la-line);
+  margin: 22px 0;
+}
+#dihedra-app .la-model-tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 0 12px;
+  color: var(--la-muted);
+  font-weight: 600;
+}
+#dihedra-app .la-model-tabs button[aria-selected="true"] {
+  color: var(--la-accent);
+  border-color: var(--la-accent);
+}
+#dihedra-app .la-hub-search {
+  display: flex;
+  gap: 10px;
+}
+#dihedra-app .la-hub-searchfield {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+}
+#dihedra-app .la-hub-searchfield > svg {
+  position: absolute;
+  left: 13px;
+  top: 13px;
+  width: 18px;
+  height: 18px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-hub-searchfield input {
+  width: 100%;
+  padding: 12px 12px 12px 42px;
+  margin: 0;
+  background: var(--la-paper);
+  border: 1px solid var(--la-line);
+  border-radius: 9px;
+}
+#dihedra-app .la-hub-filters {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 14px 0 22px;
+}
+#dihedra-app .la-hub-filters label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-hub-filters select {
+  max-width: 100%;
+  background: var(--la-soft);
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+#dihedra-app .la-hub-filters > span {
+  margin-left: auto;
+}
+#dihedra-app .la-hub-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);
+  gap: 22px;
+  align-items: start;
+}
+#dihedra-app .la-hub-sectionhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 13px;
+}
+#dihedra-app .la-hub-results {
+  min-width: 0;
+}
+#dihedra-app .la-hub-card {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  border: 1px solid var(--la-line);
+  background: var(--la-paper);
+  border-radius: 9px;
+  margin-bottom: 8px;
+  padding: 13px;
+  text-align: left;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+#dihedra-app .la-hub-card:hover {
+  background: var(--la-soft);
+}
+#dihedra-app .la-hub-card[aria-pressed="true"] {
+  border-color: var(--la-accent);
+  background: var(--la-soft);
+  box-shadow: inset 3px 0 var(--la-accent);
+}
+#dihedra-app .la-hub-cardicon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid var(--la-line);
+  border-radius: 9px;
+  color: var(--la-accent);
+  background: var(--la-bg);
+}
+#dihedra-app .la-hub-cardicon svg {
+  width: 19px;
+  height: 19px;
+}
+#dihedra-app .la-hub-cardbody {
+  min-width: 0;
+  flex: 1;
+}
+#dihedra-app .la-hub-cardbody > small {
+  display: block;
+  color: var(--la-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-hub-cardbody > strong {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 1px 0 8px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-hub-cardmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--la-muted);
+  font-size: 10px;
+  align-items: center;
+}
+#dihedra-app .la-hub-cardmeta svg {
+  width: 10px;
+  height: 10px;
+  vertical-align: middle;
+}
+#dihedra-app .la-hub-cardmeta .la-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+}
+#dihedra-app .la-hub-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 15px;
+  gap: 4px;
+}
+#dihedra-app .la-hub-detail {
+  position: sticky;
+  top: 0;
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  background: var(--la-bg);
+  padding: 22px;
+  min-width: 0;
+}
+#dihedra-app .la-hub-link {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--la-accent);
+  font-size: 11px;
+  text-decoration: none;
+}
+#dihedra-app .la-hub-link:hover {
+  text-decoration: underline;
+}
+#dihedra-app .la-hub-link svg {
+  width: 12px;
+  height: 12px;
+}
+#dihedra-app .la-hub-name {
+  font-size: 21px;
+  line-height: 1.3;
+  letter-spacing: -0.5px;
+  overflow-wrap: anywhere;
+  margin: 20px 0 5px;
+}
+#dihedra-app .la-hub-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 15px 0 24px;
+}
+#dihedra-app .la-hub-variant {
+  display: block;
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-hub-variant select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--la-line);
+  border-radius: 7px;
+  background: var(--la-paper);
+  margin-top: 7px;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+#dihedra-app .la-hub-size {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 24px 0;
+}
+#dihedra-app .la-hub-size svg {
+  width: 17px;
+  color: var(--la-accent);
+}
+#dihedra-app .la-hub-size strong {
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.7px;
+}
+#dihedra-app .la-hub-size span {
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-hub-capabilities {
+  padding: 16px 0;
+  border-top: 1px solid var(--la-line);
+  border-bottom: 1px solid var(--la-line);
+  margin-bottom: 22px;
+}
+#dihedra-app .la-hub-capabilities > div {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  font-size: 11px;
+}
+#dihedra-app .la-hub-indicator {
+  background: var(--la-accent);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+#dihedra-app .la-hub-secondary {
+  background: var(--la-muted);
+}
+#dihedra-app .la-hub-unavailable {
+  background: var(--la-positive);
+}
+#dihedra-app .la-hub-capabilities p {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--la-muted);
+  padding-left: 13px;
+  margin: 6px 0 15px;
+}
+#dihedra-app .la-hub-capabilities p:last-child {
+  margin-bottom: 0;
+}
+#dihedra-app .la-hub-footnote {
+  margin-top: 12px;
+}
+#dihedra-app .la-hub-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 55px 15px;
+  gap: 14px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-hub-empty > svg {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1;
+  color: var(--la-accent);
+}
+#dihedra-app .la-hub-empty > h3 {
+  font-size: 19px;
+  letter-spacing: -0.5px;
+  color: var(--la-ink);
+}
+#dihedra-app .la-hub-empty > p {
+  font-size: 12px;
+  max-width: 300px;
+  line-height: 1.8;
+}
+#dihedra-app .la-hub-note {
+  font-size: 11px;
+  line-height: 1.7;
+  background: var(--la-soft);
+  border-radius: 7px;
+  padding: 11px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-hub-downloads {
+  border-top: 1px solid var(--la-line);
+  margin-top: 24px;
+  padding-top: 20px;
+}
+#dihedra-app .la-hub-job {
+  border: 1px solid var(--la-line);
+  border-radius: 8px;
+  padding: 15px;
+  margin: 10px 0;
+}
+#dihedra-app .la-hub-jobhead,
+#dihedra-app .la-hub-jobfoot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#dihedra-app .la-hub-jobhead > div {
+  min-width: 0;
+}
+#dihedra-app .la-hub-jobhead strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-hub-jobhead p,
+#dihedra-app .la-hub-filename {
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-hub-job progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  accent-color: var(--la-accent);
+  margin: 15px 0 10px;
+}
+#dihedra-app .la-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (min-width: 737px) {
+  #dihedra-app .la-hub-results {
+    max-height: 550px;
+    overflow-y: auto;
+    padding: 2px 6px 4px 2px;
+  }
+}
+@media (max-width: 736px) {
+  #dihedra-app .la-dialog.la-dialog--hub {
+    padding: 18px;
+  }
+  #dihedra-app .la-hub-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #dihedra-app .la-hub-detail {
+    position: static;
+    padding: 18px;
+  }
+  #dihedra-app .la-hub-results {
+    max-height: 320px;
+    overflow: auto;
+    padding-right: 4px;
+  }
+  #dihedra-app .la-hub-filters {
+    gap: 8px;
+  }
+  #dihedra-app .la-hub-filters > span {
+    margin: 0;
+  }
+  #dihedra-app .la-hub-search {
+    flex-wrap: wrap;
+  }
+  #dihedra-app .la-hub-searchfield {
+    flex-basis: 100%;
+  }
+  #dihedra-app .la-hub-search > button {
+    width: 100%;
+  }
+  #dihedra-app .la-dialog--hub > h2 {
+    font-size: 23px;
+  }
+}
+@media (max-width: 1100px) {
+  #dihedra-app .la-top {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  #dihedra-app .la-top .la-model {
+    order: 3;
+    flex-basis: 100%;
+    max-width: 100%;
+    border-left: 0;
+    padding-left: 0;
+  }
+}
