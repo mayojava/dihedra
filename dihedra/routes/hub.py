@@ -21,8 +21,9 @@ def register(app, *, catalog, hub, data):
         format: Literal["all", "gguf", "safetensors"] = "all",
         sort: Literal["downloads", "lastModified"] = "downloads",
         offset: int = Query(default=0, ge=0, le=10000),
+        task: str = Query(default="all", pattern=r"^[a-z0-9-]{1,64}$"),
     ):
-        return hub.provider.search(q.strip(), format, sort, offset)
+        return hub.provider.search(q.strip(), format, sort, offset, task=task)
 
     @app.get("/api/hub/model")
     def hub_model(repo_id: str = Query(max_length=200), revision: str | None = None):

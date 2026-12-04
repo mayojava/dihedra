@@ -8,7 +8,7 @@ It reads **GGUF** and **Safetensors** checkpoints. Generation uses the installed
 
 | Workspace | What you can do |
 | --- | --- |
-| **Model browser** | Search Hugging Face, choose a GGUF quantization or complete Safetensors checkpoint, download with progress, and open it directly. |
+| **Model browser** | Search every kind of model on Hugging Face, see the machine each checkpoint needs and whether it fits yours, then download a GGUF quantization or complete Safetensors checkpoint and open it directly. |
 | **Model Profile** | See architecture, dense/MoE structure, reasoning declarations or template controls, and the evidence behind each label. |
 | **Explore** | Browse layers and tensors, view weight heatmaps and numeric values, inspect individual weights and quantization bytes, and slice higher-rank tensors. |
 | **Query** | Filter tensors by name, component, layer, and size. Scan for statistics and large absolute values, then jump to their coordinates. |
@@ -55,10 +55,12 @@ On macOS, you can also double-click `Run Dihedra.command` or `Stop Dihedra.comma
 
 Click **Browse models** to search Hugging Face, or **Open model** to use existing files on your computer.
 
-1. In **Browse models**, search by model name or an exact `owner/model` ID. Filter by GGUF or Safetensors and sort by download count or recent updates.
-2. Select a result and choose a checkpoint/quantization. The browser shows its download size, license (when supplied), compatibility checks, and attention adapter availability. GGUF runtime compatibility is checked on the first inference run.
+1. In **Browse models**, search by model name or an exact `owner/model` ID. Every kind of model is listed, including ones Dihedra cannot run; narrow by format or task, and sort by download count or recent updates.
+2. Select a result and choose a checkpoint/quantization. The browser shows its download size, the memory it needs, whether it fits this machine, license (when supplied), compatibility checks, and attention adapter availability. GGUF runtime compatibility is checked on the first inference run.
 3. Click **Download & open**. Follow byte/file progress and cancel if needed. A dropped or stalled connection resumes by itself; if the connection stays down the download stops, and you can resume the partial file later, including after a server restart. Completed downloads appear in your local library; **Open model** in the download shelf reopens them.
 4. Use **Explore**, **Query**, or **Playground** with the downloaded model. A download continues if you close the dialog. Dihedra keeps an active inference run selected until you stop it.
+
+The machine badge is worked out on the computer Dihedra is running on, from its memory, its Apple or NVIDIA GPU, and the free space in the data directory. Memory figures are estimates: the size of the weights plus 15% and 0.5 GiB. Safetensors checkpoints that Dihedra can run are sized as 32-bit floats, or 16-bit on an NVIDIA GPU, because that is how it loads them; GGUF files and models it cannot run are sized as stored. Search results are sized from the Hub's parameter counts, and GGUF repositories as a typical 4-bit file, until you select a checkpoint. A checkpoint **fits** when it needs up to 70% of the machine's memory and is a **tight** fit up to 90%. The badge is about hardware only: a model can fit this machine and still be one Dihedra does not run, which the compatibility check reports separately.
 
 Downloads are pinned to the inspected Hub commit and verified against Hub file checksums before indexing. A GGUF download selects one file; Safetensors downloads include the checkpoint's shard index/weights, configuration, and tokenizer assets. Repository Python code and pickle weights are not downloaded or executed. One browser download runs at a time.
 
@@ -123,7 +125,7 @@ flowchart LR
 - **Model discovery:** `dihedra/hub.py` uses the Hugging Face Hub API for search and file metadata. A background download manager saves resumable jobs, streams files into local storage, verifies them, then registers them with the existing catalog. Generation still runs locally and can continue during a download.
 - **Storage:** SQLite persists model/tensor metadata, runs, and sequenced events. Weight files stay on disk; attention captures are stored as compressed NumPy arrays with JSON manifests.
 
-The main code lives in `frontend/src/`, `dihedra/app.py` (app factory and local-session guard), `dihedra/routes/` (HTTP endpoints, grouped by resource), `dihedra/catalog.py`, `dihedra/inference.py` (worker process and run manager), `dihedra/transformers_model.py` and `dihedra/native_gguf.py` (the two generation backends), `dihedra/attention.py`, and `dihedra/models.py` (architecture metadata and capture capabilities). Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
+The main code lives in `frontend/src/`, `dihedra/app.py` (app factory and local-session guard), `dihedra/routes/` (HTTP endpoints, grouped by resource), `dihedra/catalog.py`, `dihedra/inference.py` (worker process and run manager), `dihedra/transformers_model.py` and `dihedra/native_gguf.py` (the two generation backends), `dihedra/attention.py`, `dihedra/hardware.py` (machine detection and checkpoint requirements), and `dihedra/models.py` (architecture metadata and capture capabilities). Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
 
 ## Hardware and current limits
 

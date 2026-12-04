@@ -630,3 +630,181 @@ def test_trickling_connection_is_dropped_so_the_transfer_can_resume(
             "example/tiny-model", SHA, item, partial, lambda _: None, cancelled
         )
         assert requests == [0, received] and verify(partial, item, cancelled)
+
+
+SIXTEEN_GIB_LAPTOP = {
+    "system": "test",
+    "arch": "test",
+    "processor": "test",
+    "memory_bytes": 16 * 1024**3,
+    "accelerator": None,
+    "disk_free_bytes": 100 * 1024**3,
+}
+
+
+def on_machine(monkeypatch, **changes):
+    import dihedra.hub as hub
+
+    machine = {**SIXTEEN_GIB_LAPTOP, **changes}
+    monkeypatch.setattr(hub.hardware, "machine", lambda data_dir: machine)
+    return machine
+
+
+def test_search_shows_every_kind_of_model_with_a_fit_for_this_machine(
+    tmp_path, monkeypatch
+):
+    machine = on_machine(monkeypatch)
+
+    def listing():
+        return [
+            ModelInfo(
+                id="org/vision-chat",
+                pipeline_tag="image-text-to-text",
+                library_name="transformers",
+                tags=["safetensors"],
+            ),
+            ModelInfo(
+                id="org/chat-GGUF", pipeline_tag="text-generation", tags=["gguf"]
+            ),
+            ModelInfo(
+                id="org/huge", pipeline_tag="text-generation", tags=["safetensors"]
+            ),
+            ModelInfo(id="org/unsized", pipeline_tag="text-to-image", tags=[]),
+        ]
+
+    counted = [
+        ModelInfo(
+            id="org/vision-chat",
+            safetensors={"parameters": {"BF16": 4_000_000_000}, "total": 4_000_000_000},
+        ),
+        ModelInfo(id="org/chat-GGUF", gguf={"total": 1_000_000_000}),
+        ModelInfo(
+            id="org/huge",
+            safetensors={"parameters": {"BF16": 50_000_000_000}, "total": 1},
+        ),
+    ]
+    calls = []
+
+    def list_models(**kwargs):
+        calls.append(kwargs)
+        return counted if "expand" in kwargs else listing()
+
+    provider = HubProvider(tmp_path)
+    provider.api = SimpleNamespace(list_models=list_models)
+    found = provider.search("chat")
+    # Nothing is filtered unless asked for, and sizes come from a second listing.
+    assert calls[0]["pipeline_tag"] is None and calls[0]["filter"] is None
+    assert calls[1]["expand"] == ["safetensors", "gguf"]
+    assert found["machine"] == machine and found["next_offset"] is None
+    vision, chat, huge, unsized = found["items"]
+    assert (vision["task"], vision["library"]) == ("image-text-to-text", "transformers")
+    assert vision["parameters"] == 4_000_000_000
+    # 8 GB of 16-bit weights, kept at that precision because Dihedra would not load it.
+    assert vision["needs"]["memory_bytes"] == int(8e9 * 1.15) + 2**29
+    assert vision["needs"]["recommended_memory_bytes"] == 16 * 1024**3
+    assert vision["fit"] == {
+        "verdict": "fits",
+        "memory_bytes": int(8e9 * 1.15) + 2**29,
+        "device": "cpu",
+        "precision": "stored",
+    }
+    assert chat["needs"]["basis"] == "estimate" and chat["fit"]["verdict"] == "fits"
+    # A text model in Safetensors is sized the way Dihedra loads it here: 32-bit.
+    assert (huge["fit"]["verdict"], huge["fit"]["precision"]) == (
+        "too_large",
+        "float32",
+    )
+    assert huge["needs"]["recommended_memory_bytes"] == 384 * 1024**3
+    assert huge["needs"]["gpu_memory_bytes"] == int(100e9 * 1.15) + 2**29
+    assert vision["needs"]["gpu_memory_bytes"] is None
+    assert unsized["parameters"] is None and unsized["fit"] is None
+
+    provider.search("chat", format="gguf", task="text-to-image")
+    assert (calls[2]["pipeline_tag"], calls[2]["filter"]) == ("text-to-image", "gguf")
+
+    def no_counts(**kwargs):
+        if "expand" in kwargs:
+            raise RuntimeError("counts unavailable")
+        return listing()
+
+    provider.api = SimpleNamespace(list_models=no_counts)
+    plain = provider.search("chat")["items"]
+    assert [item["repo_id"] for item in plain] == [m.id for m in listing()]
+    assert all(item["fit"] is None for item in plain)
+
+
+def test_details_size_each_checkpoint_for_this_machine(
+    tmp_path, tiny_qwen, tiny_gguf, monkeypatch
+):
+    from huggingface_hub.hf_api import SafeTensorsInfo
+
+    contents = contents_for(tiny_qwen[0])
+    contents[tiny_gguf[0].name] = tiny_gguf[0].read_bytes()
+    weights = len(contents["model.safetensors"])
+    machine = on_machine(monkeypatch)
+    provider = provider_for(tmp_path, contents)
+    detail = provider.details("example/tiny-model")
+    assert detail["machine"] == machine
+    local, native = detail["variants"]
+    assert local["format"] == "safetensors" and native["format"] == "gguf"
+    # The download counts every file; memory counts the weights, as 32-bit floats here.
+    assert local["needs"]["download_bytes"] == local["size"] > weights
+    assert local["needs"]["memory_bytes"] == int(weights * 1.15) + 2**29
+    assert (local["fit"]["verdict"], local["fit"]["precision"]) == ("fits", "float32")
+    assert native["needs"]["download_bytes"] == native["size"]
+    assert (native["fit"]["verdict"], native["fit"]["precision"]) == ("fits", "stored")
+
+    # The Hub's counts are used when it has them; here, a 16-bit 6B-parameter model.
+    info = provider.api.model_info()
+    info.safetensors = SafeTensorsInfo(parameters={"BF16": 6_000_000_000}, total=1)
+    converted = provider.details("example/tiny-model")["variants"][0]["fit"]
+    assert converted["memory_bytes"] == int(24e9 * 1.15) + 2**29
+    assert converted["verdict"] == "too_large"
+    on_machine(
+        monkeypatch,
+        accelerator={
+            "kind": "cuda",
+            "name": "GPU",
+            "memory_bytes": 48 * 1024**3,
+            "shared": False,
+        },
+    )
+    on_gpu = provider.details("example/tiny-model")["variants"]
+    assert (on_gpu[0]["fit"]["device"], on_gpu[0]["fit"]["precision"]) == (
+        "cuda",
+        "float16",
+    )
+    assert on_gpu[1]["fit"]["device"] == "cpu"
+
+    # Other kinds of model are listed and sized, and Dihedra says it cannot run them.
+    info.pipeline_tag = "image-text-to-text"
+    on_machine(monkeypatch, disk_free_bytes=1)
+    other = provider.details("example/tiny-model")
+    assert other["task"] == "image-text-to-text"
+    assert all(not v["compatible"] and v["reasons"] for v in other["variants"])
+    assert all(v["fit"]["verdict"] == "no_space" for v in other["variants"])
+    assert (
+        other["variants"][0]["needs"]["memory_bytes"] == local["needs"]["memory_bytes"]
+    )
+
+
+def test_search_api_accepts_a_task_and_rejects_malformed_ones(tmp_path):
+    app = create_app(tmp_path / "data")
+    seen = []
+
+    def search(query, format, sort, offset, task="all"):
+        seen.append((query, format, task))
+        return {"items": [], "next_offset": None, "machine": SIXTEEN_GIB_LAPTOP}
+
+    app.state.hub.provider = SimpleNamespace(search=search)
+    with TestClient(app) as client:
+        client.get("/")
+        assert (
+            client.get("/api/hub/search?q=ergo").json()["machine"] == SIXTEEN_GIB_LAPTOP
+        )
+        client.get("/api/hub/search?q=ergo&task=image-text-to-text&format=safetensors")
+        assert client.get("/api/hub/search?task=Not%20A%20Task").status_code == 422
+    assert seen == [
+        ("ergo", "all", "all"),
+        ("ergo", "safetensors", "image-text-to-text"),
+    ]

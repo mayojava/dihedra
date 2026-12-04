@@ -9,15 +9,18 @@ import {
 } from "lucide-react";
 import { api, message, terminal } from "../api";
 import { useDihedra } from "../workspace";
-import type { HubCard, HubJob, HubModel, Model } from "../types";
+import type { HubCard, HubJob, HubMachine, HubModel, Model } from "../types";
 import { ErrorMessage } from "./common";
+import {
+  FitBadge,
+  MachineNeeds,
+  TASKS,
+  bytes,
+  machineSummary,
+  taskLabel,
+} from "./MachineFit";
 import { ModelProfile } from "./ModelProfile";
 
-const bytes = (value: number) => {
-  if (!value) return "0 B";
-  const power = Math.min(4, Math.floor(Math.log(value) / Math.log(1024)));
-  return `${(value / 1024 ** power).toLocaleString("en-US", { maximumFractionDigits: power ? 2 : 0 })} ${["B", "KiB", "MiB", "GiB", "TiB"][power]}`;
-};
 const counts = (value: number) =>
   new Intl.NumberFormat("en", { notation: "compact" }).format(value);
 const finished = (job: HubJob) => terminal(job.status);
@@ -43,7 +46,9 @@ export function HubBrowser({
   const { booted, refreshModels, notify } = useDihedra();
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
-  const [format, setFormat] = useState("gguf");
+  const [format, setFormat] = useState("all");
+  const [task, setTask] = useState("all");
+  const [machine, setMachine] = useState<HubMachine>();
   const [sort, setSort] = useState("downloads");
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -88,17 +93,19 @@ export function HubBrowser({
     const params = new URLSearchParams({
       q: submitted,
       format,
+      task,
       sort,
       offset: String(offset),
     });
-    void api<{ items: HubCard[]; next_offset: number | null }>(
-      `/hub/search?${params}`,
-      undefined,
-      controller.signal,
-    )
+    void api<{
+      items: HubCard[];
+      next_offset: number | null;
+      machine?: HubMachine;
+    }>(`/hub/search?${params}`, undefined, controller.signal)
       .then((value) => {
         setResults(value.items);
         setNext(value.next_offset);
+        if (value.machine) setMachine(value.machine);
       })
       .catch((error) => {
         if (!controller.signal.aborted) setSearchError(message(error));
@@ -107,7 +114,7 @@ export function HubBrowser({
         if (!controller.signal.aborted) setSearching(false);
       });
     return () => controller.abort();
-  }, [active, submitted, format, sort, offset, revision]);
+  }, [active, submitted, format, task, sort, offset, revision]);
 
   useEffect(() => {
     if (!repo || !active) return;
@@ -122,6 +129,7 @@ export function HubBrowser({
     )
       .then((value) => {
         setDetail(value);
+        if (value.machine) setMachine(value.machine);
         if (window.matchMedia("(max-width: 736px)").matches)
           detailPanel.current?.scrollIntoView({ block: "start" });
         const compatible = value.variants.filter((v) => v.compatible);
@@ -322,9 +330,26 @@ export function HubBrowser({
               setOffset(0);
             }}
           >
+            <option value="all">All formats</option>
             <option value="gguf">GGUF · quantized</option>
             <option value="safetensors">Safetensors</option>
-            <option value="all">All supported formats</option>
+          </select>
+        </label>
+        <label>
+          Task{" "}
+          <select
+            aria-label="Hub task"
+            value={task}
+            onChange={(event) => {
+              setTask(event.target.value);
+              setOffset(0);
+            }}
+          >
+            {TASKS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
         <label>
@@ -341,8 +366,8 @@ export function HubBrowser({
             <option value="lastModified">Recently updated</option>
           </select>
         </label>
-        <span className="la-small la-muted">
-          Text generation · runs on your computer
+        <span className="la-small la-muted" id="hub-machine">
+          {machine ? `This machine: ${machineSummary(machine)}` : ""}
         </span>
       </div>
       <div className="la-hub-columns">
@@ -389,12 +414,19 @@ export function HubBrowser({
                 </small>
                 <strong>{card.repo_id.split("/").at(-1)}</strong>
                 <span className="la-hub-cardmeta">
+                  {card.fit && <FitBadge fit={card.fit} compact />}
+                  {card.task && (
+                    <span className="la-tag">{taskLabel(card.task)}</span>
+                  )}
                   {card.formats.map((f) => (
                     <span className="la-tag" key={f}>
                       {f === "gguf" ? "GGUF" : "Safetensors"}
                     </span>
                   ))}
                   {card.gated && <span className="la-tag">Gated</span>}
+                  {card.parameters ? (
+                    <span>{counts(card.parameters)} params</span>
+                  ) : null}
                   <span>
                     <ArrowDownToLine aria-hidden="true" />{" "}
                     {counts(card.downloads)}
@@ -466,6 +498,9 @@ export function HubBrowser({
                 by {detail.repo_id.split("/")[0]}
               </p>
               <div className="la-hub-tags">
+                {detail.task && (
+                  <span className="la-tag">{taskLabel(detail.task)}</span>
+                )}
                 {detail.license && (
                   <span className="la-tag">
                     {Array.isArray(detail.license)
@@ -509,6 +544,13 @@ export function HubBrowser({
                         <strong>{bytes(variant.size)}</strong>
                         <span>download size</span>
                       </div>
+                      {variant.needs && (
+                        <MachineNeeds
+                          needs={variant.needs}
+                          fit={variant.fit}
+                          machine={machine}
+                        />
+                      )}
                       <ModelProfile
                         id="hub-model-profile"
                         compact
@@ -582,24 +624,31 @@ export function HubBrowser({
                         )}
                       </button>
                       <p className="la-small la-muted la-hub-footnote">
-                        Weights stay on this computer. Download size is disk
-                        usage, not the memory needed to run the model.
+                        Weights stay on this computer. Memory figures are
+                        estimates from the size of the weights.
                       </p>
                     </>
                   )}
                 </>
               ) : (
                 <>
+                  {detail.needs && (
+                    <MachineNeeds
+                      needs={detail.needs}
+                      fit={detail.fit}
+                      machine={machine}
+                    />
+                  )}
+                  <p className="la-hub-note">
+                    Dihedra can show this model but not download it: it has no
+                    single-file GGUF or complete Safetensors checkpoint at the
+                    top of the repository.
+                  </p>
                   <ModelProfile
                     id="hub-model-profile"
                     compact
                     profile={detail.profile}
                   />
-                  <p className="la-hub-note">
-                    No supported single-file GGUF or complete Safetensors
-                    checkpoint found. Try the original floating-point model or a
-                    GGUF conversion.
-                  </p>
                 </>
               )}
             </>
@@ -608,8 +657,8 @@ export function HubBrowser({
               <Box aria-hidden="true" />
               <h3>Find your next model.</h3>
               <p>
-                Select a result to inspect formats, download size, and capture
-                support before bringing it into your library.
+                Select a result to see its formats, download size, the machine
+                it needs and whether it fits this one.
               </p>
               <span className="la-tag">Real weights. Local inference.</span>
             </div>

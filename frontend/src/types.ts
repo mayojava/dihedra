@@ -245,14 +245,47 @@ export type Download = {
   error?: string;
 };
 
+/** What a checkpoint needs from any machine, at the precision it is stored in. */
+export interface HubNeeds {
+  download_bytes: number | null;
+  memory_bytes: number;
+  /** Set when Dihedra would load the checkpoint itself: 16-bit on an NVIDIA GPU. */
+  gpu_memory_bytes?: number | null;
+  recommended_memory_bytes: number | null;
+  basis: "files" | "parameters" | "estimate";
+}
+/** How a checkpoint measures up on the machine Dihedra is running on. */
+export interface HubFit {
+  verdict: "fits" | "tight" | "too_large" | "no_space" | "unknown";
+  memory_bytes: number | null;
+  device: "cpu" | "metal" | "cuda" | null;
+  precision: "stored" | "float32" | "float16";
+}
+export interface HubMachine {
+  system: string;
+  arch: string;
+  processor: string;
+  memory_bytes: number | null;
+  accelerator: {
+    kind: "metal" | "cuda";
+    name: string;
+    memory_bytes: number | null;
+    shared: boolean;
+  } | null;
+  disk_free_bytes: number | null;
+}
 export interface HubCard {
   repo_id: string;
   downloads: number;
   likes: number;
   gated: boolean;
   task: string | null;
+  library?: string | null;
   license: string | string[] | null;
   formats: string[];
+  parameters?: number | null;
+  needs?: HubNeeds | null;
+  fit?: HubFit | null;
 }
 export interface HubVariant {
   id: string;
@@ -265,8 +298,11 @@ export interface HubVariant {
   attention: boolean | null;
   check: "config" | "runtime";
   profile?: ModelProfileData;
+  needs?: HubNeeds;
+  fit?: HubFit;
 }
 export interface HubModel extends HubCard {
+  machine?: HubMachine;
   profile?: ModelProfileData;
   revision: string;
   url: string;

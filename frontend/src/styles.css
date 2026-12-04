@@ -1770,6 +1770,54 @@ body > div {
   font-size: 11px;
   color: var(--la-muted);
 }
+#dihedra-app .la-hub-needs {
+  margin: -12px 0 24px;
+}
+#dihedra-app .la-hub-needs .la-hub-size {
+  margin: 0;
+}
+#dihedra-app .la-hub-needs p {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--la-muted);
+  margin: 6px 0 12px;
+}
+#dihedra-app .la-hub-needs p:last-child {
+  margin-bottom: 0;
+}
+#dihedra-app .la-fit {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 2px 6px;
+  color: var(--la-muted);
+  background: var(--la-paper);
+  white-space: nowrap;
+}
+#dihedra-app .la-fit svg {
+  width: 11px;
+  height: 11px;
+}
+#dihedra-app .la-fit[data-verdict="fits"] {
+  color: var(--la-accent);
+}
+#dihedra-app .la-fit[data-verdict="tight"],
+#dihedra-app .la-fit[data-verdict="too_large"],
+#dihedra-app .la-fit[data-verdict="no_space"] {
+  color: var(--la-positive);
+}
+#dihedra-app .la-fit[data-verdict="too_large"],
+#dihedra-app .la-fit[data-verdict="no_space"] {
+  background: var(--la-soft);
+}
+#dihedra-app .la-hub-cardmeta .la-fit {
+  font-size: 9px;
+  padding: 1px 5px;
+}
 #dihedra-app .la-hub-capabilities {
   padding: 16px 0;
   border-top: 1px solid var(--la-line);

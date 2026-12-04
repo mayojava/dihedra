@@ -219,3 +219,197 @@ test("handles Hub errors, gates, resume/cancel, keyboard and narrow layouts", as
   await page.locator("#open-model").click();
   await expect(page.locator("#model-path")).toBeFocused();
 });
+
+const GIB = 1024 ** 3;
+const machine = {
+  system: "macOS",
+  arch: "arm64",
+  processor: "Apple M9 Test",
+  memory_bytes: 64 * GIB,
+  accelerator: {
+    kind: "metal",
+    name: "Apple M9 Test",
+    memory_bytes: 64 * GIB,
+    shared: true,
+  },
+  disk_free_bytes: 400 * GIB,
+};
+const sized = (weights: number, tier: number | null, basis: string) => ({
+  download_bytes: basis === "files" ? weights : null,
+  memory_bytes: Math.floor(weights * 1.15) + GIB / 2,
+  recommended_memory_bytes: tier === null ? null : tier * GIB,
+  basis,
+});
+const fitted = (verdict: string, gib: number, precision = "stored") => ({
+  verdict,
+  memory_bytes: gib * GIB,
+  device: "metal",
+  precision,
+});
+const everyKind = [
+  {
+    ...card,
+    repo_id: "example/Vision-Chat-57B",
+    task: "image-text-to-text",
+    library: "transformers",
+    formats: ["safetensors"],
+    parameters: 56_823_261_843,
+    needs: sized(113.6e9, 192, "parameters"),
+    fit: fitted("too_large", 122),
+  },
+  {
+    ...card,
+    repo_id: "example/Small-Chat-GGUF",
+    parameters: 268_000_000,
+    needs: sized(0.17e9, 8, "estimate"),
+    fit: fitted("fits", 0.7),
+  },
+  {
+    ...card,
+    repo_id: "example/Medium-Chat",
+    formats: ["safetensors"],
+    parameters: 11_000_000_000,
+    needs: { ...sized(44e9, 96, "parameters"), gpu_memory_bytes: 26 * GIB },
+    fit: fitted("tight", 48, "float32"),
+  },
+  {
+    ...card,
+    repo_id: "example/Picture-Maker",
+    task: "text-to-image",
+    formats: [],
+    parameters: null,
+    needs: null,
+    fit: null,
+  },
+];
+
+test("shows every kind of model with what it needs and how it fits this machine", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const searches: URLSearchParams[] = [];
+  await page.route("**/api/hub/search?**", (route) => {
+    searches.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({
+      json: { items: everyKind, next_offset: null, machine },
+    });
+  });
+  await page.route("**/api/hub/model?**", (route) => {
+    const repo = new URL(route.request().url()).searchParams.get("repo_id");
+    const chosen = everyKind.find((item) => item.repo_id === repo)!;
+    const size = 113_646_523_686;
+    return route.fulfill({
+      json: {
+        ...chosen,
+        machine,
+        revision: sha,
+        url: `https://huggingface.co/${repo}`,
+        variants:
+          chosen.task === "image-text-to-text"
+            ? [
+                {
+                  id: "safetensors",
+                  label: "Complete Safetensors checkpoint",
+                  format: "safetensors",
+                  size,
+                  compatible: false,
+                  reasons: ["This repository is not a text-generation model."],
+                  family: "qwen4_moe",
+                  attention: false,
+                  check: "config",
+                  needs: { ...sized(size, 192, "files"), download_bytes: size },
+                  fit: fitted("too_large", 122),
+                },
+              ]
+            : chosen.fit?.verdict === "tight"
+              ? [
+                  {
+                    id: "safetensors",
+                    label: "Complete Safetensors checkpoint",
+                    format: "safetensors",
+                    size: 22e9,
+                    compatible: true,
+                    reasons: [],
+                    family: "llama",
+                    attention: true,
+                    check: "config",
+                    needs: {
+                      ...sized(44e9, 96, "files"),
+                      download_bytes: 22e9,
+                      gpu_memory_bytes: 26 * GIB,
+                    },
+                    fit: fitted("tight", 48, "float32"),
+                  },
+                ]
+              : [],
+      },
+    });
+  });
+  await page.route("**/api/hub/downloads", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto("/");
+  await page.locator("#browse-models").click();
+  // Nothing is hidden by default: every format and every task.
+  await expect(page.getByLabel("Hub model format")).toHaveValue("all");
+  await expect(page.getByLabel("Hub task")).toHaveValue("all");
+  await expect(page.locator("#hub-machine")).toHaveText(
+    "This machine: Apple M9 Test · 64 GB memory · 400 GB free disk",
+  );
+  expect(searches.at(-1)!.get("task")).toBe("all");
+  expect(searches.at(-1)!.get("format")).toBe("all");
+
+  const vision = page.getByRole("button", { name: /Vision-Chat-57B/ });
+  await expect(vision).toContainText("Too large");
+  await expect(vision).toContainText("Image + text to text");
+  await expect(vision).toContainText("57B params");
+  await expect(
+    page.getByRole("button", { name: /Small-Chat-GGUF/ }),
+  ).toContainText("Fits");
+  await expect(page.getByRole("button", { name: /Medium-Chat/ })).toContainText(
+    "Tight fit",
+  );
+  const picture = page.getByRole("button", { name: /Picture-Maker/ });
+  await expect(picture).toContainText("Text to image");
+  await expect(picture.locator(".la-fit")).toHaveCount(0);
+
+  // A model Dihedra cannot run is still shown, sized, and marked for this machine.
+  await vision.click();
+  const needs = page.locator("#hub-needs");
+  await expect(needs.locator("strong")).toHaveText("≈ 122 GB");
+  await expect(needs).toContainText("memory to run");
+  await expect(needs).toContainText(
+    "Needs a server with 192 GB of memory or more.",
+  );
+  await expect(needs.locator(".la-fit")).toHaveText(
+    "Too large for this machine",
+  );
+  await expect(needs).toContainText(
+    "Running it here takes about 122 GB. This machine has 64 GB of memory.",
+  );
+  await expect(page.getByText("Unavailable for inference")).toBeVisible();
+  await expect(page.locator("#hub-download")).toBeDisabled();
+
+  await page.getByRole("button", { name: /Medium-Chat/ }).click();
+  await expect(needs.locator(".la-fit")).toHaveText("Tight on this machine");
+  await expect(needs.locator("strong")).toHaveText("≈ 48 GB");
+  await expect(needs).toContainText("memory to run as 32-bit floats");
+  await expect(needs).toContainText(
+    "Suits machines with 96 GB of memory or more, or an NVIDIA GPU with about 26 GB.",
+  );
+  await expect(needs).toContainText(
+    "Running it here takes about 48 GB. This machine has 64 GB of memory. Close other apps before running it.",
+  );
+  await expect(page.locator("#hub-download")).toBeEnabled();
+
+  // A repository with no downloadable checkpoint still explains itself.
+  await picture.click();
+  await expect(page.getByText("Dihedra can show this model")).toBeVisible();
+
+  await page.getByLabel("Hub task").selectOption("image-text-to-text");
+  await expect
+    .poll(() => searches.at(-1)!.get("task"))
+    .toBe("image-text-to-text");
+  expect(errors).toEqual([]);
+});

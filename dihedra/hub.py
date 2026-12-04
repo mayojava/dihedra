@@ -28,6 +28,7 @@ from huggingface_hub.errors import (
 from huggingface_hub.utils import build_hf_headers, get_session, validate_repo_id
 from urllib3.exceptions import HTTPError as TransportError
 
+from . import hardware
 from .catalog import ModelError
 from .models import HF_CAPTURE_FAMILIES, causal_model_types
 from .profile import MAX_TEMPLATE, build_profile, compact_config, default_template
@@ -156,7 +157,47 @@ def file_record(sibling):
     return {"name": name, "size": sibling.size, "digest": digest}
 
 
-def card_summary(info):
+def converts(info):
+    """Whether Dihedra would load this repository's Safetensors through Transformers."""
+    return info.pipeline_tag in (None, "text-generation")
+
+
+def sizing(info, machine):
+    """Requirement and fit from the Hub's parameter counts, before files are inspected."""
+    tensors = getattr(info, "safetensors", None)
+    gguf = getattr(info, "gguf", None) or {}
+    if tensors and tensors.parameters:
+        parameters = dict(tensors.parameters)
+        weights = hardware.stored_bytes(parameters)
+        loaded = parameters if converts(info) else None
+        return {
+            "parameters": sum(parameters.values()),
+            "needs": hardware.needs(weights, basis="parameters", parameters=loaded),
+            "fit": hardware.fit(machine, weights, parameters=loaded),
+        }
+    if isinstance(gguf.get("total"), int):
+        weights = int(gguf["total"] * hardware.GGUF_4BIT_BYTES_PER_PARAMETER)
+        return {
+            "parameters": gguf["total"],
+            "needs": hardware.needs(weights, basis="estimate"),
+            "fit": hardware.fit(machine, weights, cuda=False),
+        }
+    return {"parameters": None, "needs": None, "fit": None}
+
+
+def stored_parameters(info, config, weights_bytes):
+    """Parameter counts per dtype: the Hub's, or inferred from the declared precision."""
+    tensors = getattr(info, "safetensors", None)
+    if tensors and tensors.parameters:
+        return dict(tensors.parameters)
+    declared = str(config.get("torch_dtype") or config.get("dtype") or "float32")
+    dtype = {"bfloat16": "BF16", "float16": "F16", "float64": "F64"}.get(
+        declared, "F32"
+    )
+    return {dtype: weights_bytes // hardware.DTYPE_BYTES[dtype]}
+
+
+def card_summary(info, machine):
     card = info.card_data.to_dict() if info.card_data else {}
     tags = info.tags or []
     license = card.get("license")
@@ -170,39 +211,67 @@ def card_summary(info):
         "likes": info.likes or 0,
         "gated": bool(info.gated),
         "task": info.pipeline_tag,
+        "library": info.library_name,
         "license": license,
         "formats": [fmt for fmt in ("gguf", "safetensors") if fmt in tags],
+        **sizing(info, machine),
     }
 
 
 class HubProvider:
     def __init__(self, data_dir):
-        self.cache = Path(data_dir) / "hf-cache"
+        self.data_dir = Path(data_dir)
+        self.cache = self.data_dir / "hf-cache"
         self.api = HfApi()
 
-    def search(self, query="", format="all", sort="downloads", offset=0, limit=12):
+    def search(
+        self, query="", format="all", sort="downloads", offset=0, limit=12, task="all"
+    ):
+        """Every kind of model on the Hub; format and task only narrow on request."""
+        machine = hardware.machine(self.data_dir)
         try:
             # Exact IDs also find gated/private repositories available to this login.
             if "/" in query and offset == 0:
                 info = self.api.model_info(repo_name(query.strip()), timeout=20)
-                return {"items": [card_summary(info)], "next_offset": None}
-            results = self.api.list_models(
-                search=query or None,
-                pipeline_tag="text-generation",
-                filter=None if format == "all" else format,
-                sort=sort,
-                direction=-1,
-                limit=offset + limit + 1,
-                full=True,
-                cardData=True,
-            )
+                return {
+                    "items": [card_summary(info, machine)],
+                    "next_offset": None,
+                    "machine": machine,
+                }
+            matching = {
+                "search": query or None,
+                "pipeline_tag": None if task == "all" else task,
+                "filter": None if format == "all" else format,
+                "sort": sort,
+                "direction": -1,
+                "limit": offset + limit + 1,
+            }
+            results = self.api.list_models(**matching, full=True, cardData=True)
             items = list(islice(results, offset, offset + limit + 1))
+            counted = self.parameter_counts(matching)
+            for item in items:
+                if item.id in counted:
+                    item.safetensors = counted[item.id].safetensors
+                    item.gguf = counted[item.id].gguf
             return {
-                "items": [card_summary(m) for m in items[:limit]],
+                "items": [card_summary(m, machine) for m in items[:limit]],
                 "next_offset": offset + limit if len(items) > limit else None,
+                "machine": machine,
             }
         except Exception as exc:
             raise HubError(hub_error(exc)) from exc
+
+    def parameter_counts(self, matching):
+        """Parameter counts for the same search, which the Hub only lists on request.
+
+        Result cards are complete without them, so a failure here costs the size
+        hints and nothing else.
+        """
+        try:
+            listed = self.api.list_models(**matching, expand=["safetensors", "gguf"])
+            return {model.id: model for model in listed}
+        except Exception:
+            return {}
 
     def metadata_json(self, repo, revision, files, name, maximum=16 * 1024**2):
         item = file_record(files[name])
@@ -229,6 +298,7 @@ class HubProvider:
             info = self.api.model_info(
                 repo, revision=revision, files_metadata=True, timeout=20
             )
+            machine = hardware.machine(self.data_dir)
             if not info.sha or not REVISION.fullmatch(info.sha):
                 raise HubError("Could not pin this model to a Hub revision.")
             files = {s.rfilename: s for s in info.siblings or []}
@@ -328,12 +398,13 @@ class HubProvider:
                 if info.pipeline_tag and info.pipeline_tag != "text-generation":
                     reasons.append("Dihedra currently runs text-generation models.")
                 item = file_record(files[name])
+                size = item["size"]
                 variants.append(
                     {
                         "id": name,
                         "label": name,
                         "format": "gguf",
-                        "size": item["size"],
+                        "size": size,
                         "files": [item],
                         "compatible": not reasons,
                         "reasons": reasons,
@@ -341,6 +412,12 @@ class HubProvider:
                         "attention": None,
                         "check": "runtime",
                         "profile": preview_profile("gguf"),
+                        "needs": hardware.needs(
+                            size, download_bytes=size, basis="files"
+                        ),
+                        "fit": hardware.fit(
+                            machine, size, download_bytes=size, cuda=False
+                        ),
                     }
                 )
             if "model.safetensors" in files or "model.safetensors.index.json" in files:
@@ -414,13 +491,20 @@ class HubProvider:
                 selected = [
                     file_record(files[name]) for name in sorted(names) if name in files
                 ]
+                size = sum(f["size"] for f in selected)
+                weights = sum(
+                    f["size"] for f in selected if f["name"].endswith(".safetensors")
+                )
+                loaded = (
+                    stored_parameters(info, config, weights) if converts(info) else None
+                )
                 variants.insert(
                     0,
                     {
                         "id": "safetensors",
                         "label": "Complete Safetensors checkpoint",
                         "format": "safetensors",
-                        "size": sum(f["size"] for f in selected),
+                        "size": size,
                         "files": selected,
                         "compatible": not reasons,
                         "reasons": reasons,
@@ -428,10 +512,20 @@ class HubProvider:
                         "attention": family in HF_CAPTURE_FAMILIES,
                         "check": "config",
                         "profile": preview_profile("safetensors"),
+                        "needs": hardware.needs(
+                            weights,
+                            download_bytes=size,
+                            basis="files",
+                            parameters=loaded,
+                        ),
+                        "fit": hardware.fit(
+                            machine, weights, download_bytes=size, parameters=loaded
+                        ),
                     },
                 )
             return {
-                **card_summary(info),
+                **card_summary(info, machine),
+                "machine": machine,
                 "revision": info.sha,
                 "variants": variants,
                 "url": f"https://huggingface.co/{repo}",
