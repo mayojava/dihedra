@@ -244,6 +244,8 @@ npm --prefix frontend test
 
 Browser tests start an isolated server on port **7782** and use `frontend/.test-data/`. They use Google Chrome on macOS if installed, otherwise Playwright's Chromium. Set `DIHEDRA_TEST_BROWSER` to use another Chromium executable.
 
+GitHub Actions runs the linter, the backend tests on Linux CPU, and the frontend build on every push to `main` and every pull request. It also fails when `dihedra/static/` does not match a fresh build of `frontend/`. Metal, browser, and trained-model tests still run only locally.
+
 Trained-model tests look for reference checkpoints in `.dihedra/models/`; override their paths with `DIHEDRA_E2E_GGUF` and `DIHEDRA_E2E_HF`. These checks are skipped when the corresponding weights are absent. The GGUF browser inference test requires a Metal-capable Apple Silicon Mac. Tests cover real file values, imports, queries, generation, attention capture, saved runs, comparison, and responsive layouts.
 
 ## Troubleshooting
@@ -257,5 +259,9 @@ Trained-model tests look for reference checkpoints in `.dihedra/models/`; overri
   CMAKE_ARGS="-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_CCACHE=OFF" \
     .venv/bin/python -m pip install --force-reinstall --no-cache-dir --no-binary=llama-cpp-python llama-cpp-python==0.3.38
   ```
+
+## License
+
+Dihedra is released under the [MIT License](LICENSE).
 
 Bundled frontend dependencies and icons retain their respective licenses; see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

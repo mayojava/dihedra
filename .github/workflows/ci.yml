@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint and tests on CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # llama-cpp-python compiles from source and pip caches the resulting wheel.
+      # GGML_NATIVE=OFF builds for generic AVX2 rather than the CPU of whichever
+      # runner compiled it, so a cached wheel is safe on the next runner.
+      CMAKE_ARGS: "-DGGML_CCACHE=OFF -DGGML_NATIVE=OFF"
+      # Prefer CPU-only PyTorch wheels. pip falls back to PyPI when this index
+      # does not carry the pinned version.
+      PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      # The native attention adapter depends on llama.cpp internals pinned to one
+      # llama-cpp-python release. Running its tests as their own step makes an
+      # adapter break stand out from everything else, e.g. on a dependency bump.
+      - name: GGUF and llama.cpp adapter tests
+        run: python -m pytest -q -k "gguf or native or metal"
+      - name: Remaining tests
+        run: python -m pytest -q -k "not (gguf or native or metal)"
+
+  frontend:
+    name: Frontend (typecheck, build, bundle in sync)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm --prefix frontend ci
+      - name: Typecheck and build
+        run: npm --prefix frontend run build
+      - name: Committed bundle matches the source
+        run: |
+          if [ -n "$(git status --porcelain -- dihedra/static)" ]; then
+            git status --short -- dihedra/static
+            echo "::error::dihedra/static is out of date. Run ./build-frontend.sh and commit the result."
+            exit 1
+          fi
