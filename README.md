@@ -123,7 +123,7 @@ flowchart LR
 - **Model discovery:** `dihedra/hub.py` uses the Hugging Face Hub API for search and file metadata. A background download manager saves resumable jobs, streams files into local storage, verifies them, then registers them with the existing catalog. Generation still runs locally and can continue during a download.
 - **Storage:** SQLite persists model/tensor metadata, runs, and sequenced events. Weight files stay on disk; attention captures are stored as compressed NumPy arrays with JSON manifests.
 
-The main code lives in `frontend/src/`, `dihedra/app.py`, `dihedra/catalog.py`, `dihedra/inference.py`, `dihedra/native_gguf.py`, `dihedra/attention.py`, and `dihedra/models.py` (architecture metadata and capture capabilities). Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
+The main code lives in `frontend/src/`, `dihedra/app.py` (app factory and local-session guard), `dihedra/routes/` (HTTP endpoints, grouped by resource), `dihedra/catalog.py`, `dihedra/inference.py` (worker process and run manager), `dihedra/transformers_model.py` and `dihedra/native_gguf.py` (the two generation backends), `dihedra/attention.py`, and `dihedra/models.py` (architecture metadata and capture capabilities). Backend tests are in `tests/`; browser tests are in `frontend/tests/`.
 
 ## Hardware and current limits
 
