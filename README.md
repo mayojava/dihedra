@@ -248,6 +248,23 @@ GitHub Actions runs the linter, the backend tests on Linux CPU, and the frontend
 
 Trained-model tests look for reference checkpoints in `.dihedra/models/`; override their paths with `DIHEDRA_E2E_GGUF` and `DIHEDRA_E2E_HF`. These checks are skipped when the corresponding weights are absent. The GGUF browser inference test requires a Metal-capable Apple Silicon Mac. Tests cover real file values, imports, queries, generation, attention capture, saved runs, comparison, and responsive layouts.
 
+### Compatibility sweep
+
+To check real checkpoints on your own hardware:
+
+```bash
+.venv/bin/python -m dihedra.sweep --plan   # list the variants and download sizes
+.venv/bin/python -m dihedra.sweep          # download and check each model
+```
+
+For each model in its list, the sweep picks a variant the way the Hub browser does, downloads it, decodes a block of every stored tensor type, generates text, and captures attention where an adapter exists. It prints a Markdown table and saves it with the full results in `.dihedra/sweep/`.
+
+- Checkpoints over `--max-size-gb` (default 2) are skipped; raise it to include the larger entries.
+- `--only qwen` filters by repository name and `--format gguf` by format, `--device cpu` forces CPU, and `--models my.json` uses your own list. `--list` prints the built-in list as a starting point.
+- A model that passes is removed as soon as it has been checked. One that fails is kept, so a fix can be re-tested without downloading it again; `--keep-models` keeps everything.
+- The sweep has its own data directory, so it does not touch your library or saved runs. Delete `.dihedra/sweep/` to remove whatever it kept.
+- Gated models need the same Hugging Face login as the app.
+
 ## Troubleshooting
 
 - **Python not found:** install Python 3.12/3.13 or run `DIHEDRA_PYTHON=/path/to/python ./setup.sh`.
