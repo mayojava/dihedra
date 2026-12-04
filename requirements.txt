@@ -1,4 +1,6 @@
 fastapi==0.165.0
+# FastAPI 0.165.0 fails on every request with opentelemetry-api 1.46, which pip picks by default.
+opentelemetry-api==1.45.2
 uvicorn==0.54.0
 numpy==2.5.5
 safetensors==0.8.0
