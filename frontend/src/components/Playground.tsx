@@ -32,6 +32,7 @@ export function Playground() {
     chat: true,
     trace_layers: [],
     capture_attention: true,
+    capture_lens: true,
   });
   const [capture, setCapture] = useState(true),
     [historyLoading, setHistoryLoading] = useState(false);
@@ -50,6 +51,7 @@ export function Playground() {
         Boolean(model?.capabilities.attention) &&
         (runtime?.generation.max_new_tokens ?? 64) <
           (runtime?.generation.attention_context_length ?? 128),
+      capture_lens: Boolean(model?.capabilities.lens),
       chat: Boolean(model?.has_chat_template),
       device: (model?.format === "gguf"
         ? ["auto", "cpu", "metal"]
@@ -73,6 +75,7 @@ export function Playground() {
         ...old,
         ...saved.settings,
         context_length: saved.settings.context_length ?? old.context_length,
+        capture_lens: saved.settings.capture_lens ?? old.capture_lens,
         prompt: saved.prompt,
       }));
     }
@@ -329,6 +332,26 @@ export function Playground() {
               ? "Saving attention adds overhead. Turn capture off for faster generation."
               : model?.capabilities.attention_reason}
           </p>
+          <label className="la-check" style={{ marginTop: 12 }}>
+            <input
+              type="checkbox"
+              id="capture-lens"
+              checked={Boolean(form.capture_lens && model?.capabilities.lens)}
+              disabled={!model?.capabilities.lens}
+              title={model?.capabilities.lens_reason}
+              onChange={(e) => update("capture_lens", e.target.checked)}
+            />
+            Capture logit lens
+          </label>
+          <p
+            className="la-small la-muted"
+            id="lens-note"
+            style={{ margin: "6px 0 0" }}
+          >
+            {model?.capabilities.lens
+              ? "Reads every block’s output as a next-token prediction. Each token takes one extra pass through the output layer per block."
+              : model?.capabilities.lens_reason}
+          </p>
           <p className="la-small la-muted" id="context-budget">
             This run can use {n(effectiveContext)} tokens for prompt and output
             combined.
@@ -347,6 +370,9 @@ export function Playground() {
                 if (model)
                   void runs.generate(model.id, {
                     ...form,
+                    capture_lens: Boolean(
+                      form.capture_lens && model.capabilities.lens,
+                    ),
                     trace_layers:
                       capture &&
                       model.capabilities.activations &&
@@ -540,9 +566,17 @@ export function Playground() {
             className="la-button"
             id="inspect-attention"
             style={{ marginTop: 12 }}
-            onClick={inspectAttention}
+            onClick={() => inspectAttention()}
           >
             Explore attention maps →
+          </button>
+          <button
+            className="la-button"
+            id="inspect-lens"
+            style={{ marginTop: 12 }}
+            onClick={() => setView("lens")}
+          >
+            Watch this token form, block by block →
           </button>
           <details className="la-small la-muted" style={{ marginTop: 18 }}>
             <summary>Run provenance</summary>

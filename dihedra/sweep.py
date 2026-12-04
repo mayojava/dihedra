@@ -6,8 +6,9 @@ From the project root:
     .venv/bin/python -m dihedra.sweep            # download and check each model
 
 For each model this picks a variant with the Hub browser's own code, downloads it,
-reads its weights, generates text, and validates captured attention. It uses its own
-data directory, so it never touches the library or runs of a server you have open.
+reads its weights, generates text, validates captured attention, and checks the logit
+lens against the model's own output. It uses its own data directory, so it never
+touches the library or runs of a server you have open.
 A model that passes is removed afterwards; one that fails is kept for re-testing.
 """
 
@@ -32,7 +33,7 @@ DEFAULT_DATA = Path(__file__).resolve().parent.parent / ".dihedra" / "sweep"
 PROMPT = "The capital of France is"
 GGUF_PREFERENCE = ("q4_k_m", "q4_0", "q8_0")
 DOWNLOAD_DONE = {"completed", "failed", "cancelled", "interrupted"}
-STAGES = ("download", "weights", "generate", "attention")
+STAGES = ("download", "weights", "generate", "attention", "lens")
 PASS, FAIL, SKIP, NA = "pass", "FAIL", "skipped", "n/a"
 
 # Small public checkpoints, smallest first within each runtime. Entries larger than
@@ -105,6 +106,32 @@ def read_back_attention(directory):
                 FAIL, f"Step {frame['step']} read back as {shape}, expected {expected}."
             )
     return stage(PASS, f"{len(layers)} layers x {heads} heads, {len(frames)} frames")
+
+
+def read_back_lens(events):
+    """Confirm every token carries one reading per block, ending at the real prediction.
+
+    The worker already stops a run whose last block does not reproduce the model's
+    logits; this covers what was saved with each token.
+    """
+    tokens = [event for event in events if event["type"] == "token"]
+    if not tokens or any(not event.get("lens") for event in tokens):
+        return stage(FAIL, "The run completed but saved no block readings.")
+    for event in tokens:
+        read, predicted = event["lens"][-1]["top"][0], event["candidates"][0]
+        if read["id"] != predicted["id"]:
+            return stage(
+                FAIL,
+                f"Output position {event['position']}: the last block reads "
+                f"{read['text']!r} but the model predicted {predicted['text']!r}.",
+            )
+    first = tokens[0]
+    leads = next((row["layer"] for row in first["lens"] if row["rank"] == 1), None)
+    return stage(
+        PASS,
+        f"{len(first['lens'])} blocks x {len(tokens)} tokens; "
+        f"{first['token']!r} first leads at block {leads}",
+    )
 
 
 class Sweep:
@@ -201,12 +228,21 @@ class Sweep:
             row["generate"] = stage(NA, " ".join(model["inference_reasons"]))
             return
         row["generate"] = self.generate(model, row)
+        capabilities = model["capabilities"]
         if row["generate"]["status"] != PASS:
             row["attention"] = stage(SKIP, "Generation did not pass.")
-        elif not model["capabilities"]["attention"]:
-            row["attention"] = stage(NA, model["capabilities"]["attention_reason"])
-        else:
-            row["attention"] = self.capture(model)
+            row["lens"] = stage(SKIP, "Generation did not pass.")
+            return
+        row["attention"] = (
+            self.capture(model)
+            if capabilities["attention"]
+            else stage(NA, capabilities["attention_reason"])
+        )
+        row["lens"] = (
+            self.read_blocks(model)
+            if capabilities["lens"]
+            else stage(NA, capabilities["lens_reason"])
+        )
 
     def tidy(self, job, row):
         """Remove a model that passed; keep one that failed so a fix can be re-tested."""
@@ -327,6 +363,15 @@ class Sweep:
         except Exception as exc:
             return stage(FAIL, describe(exc))
 
+    def read_blocks(self, model):
+        try:
+            run = self.run(model, max_new_tokens=4, capture_lens=True)
+            if run["status"] != "completed":
+                return stage(FAIL, run.get("error") or run["status"])
+            return read_back_lens(self.manager.event_rows(run["id"]))
+        except Exception as exc:
+            return stage(FAIL, describe(exc))
+
 
 def environment():
     def version(package):
@@ -352,8 +397,8 @@ def markdown(rows, env):
         f"torch {env['torch']}, transformers {env['transformers']}, "
         f"llama-cpp-python {env['llama-cpp-python']}",
         "",
-        "| Model | Format | Family | Size | Download | Weights | Generate | Attention | Device | Tokens/s |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Model | Format | Family | Size | Download | Weights | Generate | Attention | Lens | Device | Tokens/s |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         kind = (

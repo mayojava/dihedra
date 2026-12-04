@@ -56,8 +56,10 @@ export function Attention() {
     setError("");
   }, [runId]);
   useEffect(() => {
-    if (attentionTarget && attentionTarget.run === runId)
+    if (attentionTarget && attentionTarget.run === runId) {
       setQuery(attentionTarget.position);
+      if (attentionTarget.layer !== undefined) setLayer(attentionTarget.layer);
+    }
   }, [attentionTarget, runId]);
   useEffect(() => {
     if (!runId || view !== "attention") return;

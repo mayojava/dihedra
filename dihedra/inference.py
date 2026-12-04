@@ -238,6 +238,8 @@ class InferenceManager:
             raise ValueError(capabilities["attention_reason"])
         if settings["trace_layers"] and not capabilities["activations"]:
             raise ValueError(capabilities["activations_reason"])
+        if settings.get("capture_lens") and not capabilities["lens"]:
+            raise ValueError(capabilities["lens_reason"])
 
         if model.get("format") != "gguf" and (
             hashlib.sha256(

@@ -13,6 +13,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .attention import AttentionWriter, attention_budget
 from .config import context_window
+from .lens import METHOD as LENS_METHOD
+from .lens import LensCapture
 from .models import normalized_config, transformer_blocks
 
 
@@ -183,7 +185,9 @@ class TransformersModel:
         )
         self.model.to(device).eval()
 
-    def manifest(self, request, limit, attention_writer, estimated_attention_bytes):
+    def manifest(
+        self, request, limit, attention_writer, estimated_attention_bytes, lens
+    ):
         """Execution record saved with the run: versions, device, budgets and settings."""
         return {
             "model_id": request["model_id"],
@@ -209,12 +213,15 @@ class TransformersModel:
             "attention_context_length": request["attention_context_length"],
             "attention_max_bytes": request["attention_max_bytes"],
             "attention_estimated_bytes": estimated_attention_bytes,
+            "lens_capture": bool(lens),
+            "lens_method": LENS_METHOD if lens else None,
         }
 
     def run(self, request, emit, cancelled, started_at):
         """Generate token by token, emitting started, attention, token and final events."""
         model, tokenizer, device = self.model, self.tokenizer, self.device
         hooks = []
+        lens = None
         try:
             rendered = render_prompt(tokenizer, request)
             encoded = tokenizer(rendered, return_tensors="pt")
@@ -248,6 +255,8 @@ class TransformersModel:
                         activation_hook(layer, captured)
                     )
                 )
+            if request.get("capture_lens"):
+                lens = LensCapture(model, layers)
             emit(
                 "started",
                 status="running",
@@ -255,7 +264,7 @@ class TransformersModel:
                 prompt_token_ids=prompt_ids,
                 rendered_prompt=rendered,
                 manifest=self.manifest(
-                    request, limit, attention_writer, estimated_attention_bytes
+                    request, limit, attention_writer, estimated_attention_bytes, lens
                 ),
             )
             generator = torch.Generator(device="cpu").manual_seed(request["seed"])
@@ -311,6 +320,9 @@ class TransformersModel:
                     if ttft is None:
                         ttft = time.perf_counter() - generation_start
                     generated.append(next_id)
+                    layer_readings = (
+                        {"lens": lens.read(logits, next_id, tokenizer)} if lens else {}
+                    )
                     emit(
                         "token",
                         position=step,
@@ -326,6 +338,7 @@ class TransformersModel:
                         probability_kind="raw model softmax, before temperature and top-p",
                         activations=list(captured.values()),
                         elapsed_seconds=time.perf_counter() - generation_start,
+                        **layer_readings,
                     )
                     if next_id in eos_ids:
                         reason = "eos"
@@ -362,3 +375,5 @@ class TransformersModel:
         finally:
             for hook in hooks:
                 hook.remove()
+            if lens:
+                lens.close()

@@ -63,15 +63,21 @@ def normalized_config(raw):
     return config
 
 
-def transformer_blocks(model):
+def block_path(model):
+    """Dotted path of the module list holding the transformer blocks, if one is known."""
     for path in BLOCK_PATHS:
         try:
             blocks = model.get_submodule(path)
         except AttributeError:
             continue
         if hasattr(blocks, "__len__") and hasattr(blocks, "__getitem__"):
-            return blocks
-    return []
+            return path
+    return None
+
+
+def transformer_blocks(model):
+    path = block_path(model)
+    return model.get_submodule(path) if path else []
 
 
 def describe(record):
@@ -99,6 +105,11 @@ def describe(record):
                 reasons.append("This GGUF is missing its tokenizer merge table.")
         attention = family in GGUF_CAPTURE_FAMILIES
         activations = False
+        lens = False
+        lens_reason = (
+            "The logit lens reads Safetensors models. "
+            "GGUF block outputs are not captured yet."
+        )
         chat = bool(record.get("has_chat_template"))
     else:
         if Path(record["source"]).suffix == ".safetensors":
@@ -135,6 +146,8 @@ def describe(record):
             config.get("num_attention_heads")
         )
         activations = family in HF_CAPTURE_FAMILIES
+        lens = activations
+        lens_reason = f"The logit lens has no adapter for '{family}' yet."
         try:
             tokenizer_config = json.loads(
                 (directory / "tokenizer_config.json").read_text()
@@ -149,12 +162,14 @@ def describe(record):
     record["capabilities"] = {
         "attention": attention,
         "activations": activations,
+        "lens": lens,
         "attention_reason": ""
         if attention
         else f"Attention capture has no adapter for '{family}' yet. Generation is independent of capture.",
         "activations_reason": ""
         if activations
         else "Block activation capture has no adapter for this model/runtime.",
+        "lens_reason": "" if lens else lens_reason,
     }
     record["profile"] = loaded_profile(record)
     return record

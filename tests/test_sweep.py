@@ -12,6 +12,7 @@ from test_hub import contents_for, info_for
 from dihedra.hub import UNREACHABLE, HubError, HubProvider
 from dihedra.sweep import (
     FAIL,
+    NA,
     PASS,
     SKIP,
     STAGES,
@@ -22,6 +23,7 @@ from dihedra.sweep import (
     markdown,
     pick_variant,
     read_back_attention,
+    read_back_lens,
 )
 
 
@@ -89,12 +91,18 @@ def test_sweep_checks_both_runtimes_and_reports_unavailable_models(tmp_path, rep
     assert not weight_files(tmp_path / "data")
     for row in (local, native, again):
         assert row["files"] == "removed"
-        assert {name: row[name]["status"] for name in STAGES} == dict.fromkeys(
-            STAGES, PASS
-        ), row
+        # The logit lens reads Safetensors only; every other stage runs for both.
+        lens = NA if row["format"] == "gguf" else PASS
+        assert {name: row[name]["status"] for name in STAGES} == {
+            **dict.fromkeys(STAGES, PASS),
+            "lens": lens,
+        }, row
         assert row["family"] == "qwen2" and row["device"] == "cpu"
         assert row["tokens_per_second"] > 0
         assert "2 layers x 2 heads" in row["attention"]["detail"]
+    assert "2 blocks x 4 tokens" in local["lens"]["detail"]
+    assert "first leads at block" in local["lens"]["detail"]
+    assert "GGUF" in native["lens"]["detail"]
     assert native["quantization"] == "Q4_0"
     # One tensor per stored dtype is decoded: quantized matrices and float vectors.
     assert (
@@ -166,6 +174,7 @@ def test_failing_models_and_keep_models_leave_downloads_in_place(tmp_path, repos
         and "128-token" in failed["generate"]["detail"]
     )
     assert failed["attention"]["status"] == SKIP and failed["files"] == "kept"
+    assert failed["lens"]["status"] == SKIP
     assert weight_files(tmp_path / "failing") == ["model.safetensors"]
     assert first["files"] == second["files"] == "kept"
     assert second["attention"]["status"] == PASS
@@ -194,6 +203,29 @@ def test_variant_choice_prefers_common_quantizations():
     assert pick_variant(details, spec)["id"] == "model-F16.gguf"
     with pytest.raises(HubError, match="no safetensors"):
         pick_variant(details, {"repo": "example/model", "format": "safetensors"})
+
+
+def test_lens_read_back_needs_block_readings_that_end_at_the_prediction():
+    def token(read, predicted):
+        guess = {"id": read, "text": f"<{read}>", "probability": 0.5}
+        return {
+            "type": "token",
+            "position": 0,
+            "token": f"<{predicted}>",
+            "candidates": [{"id": predicted, "text": f"<{predicted}>"}],
+            "lens": [
+                {"layer": 0, "top": [guess], "probability": 0.1, "rank": 4},
+                {"layer": 1, "top": [guess], "probability": 0.5, "rank": 1},
+            ],
+        }
+
+    assert read_back_lens([{"type": "started"}])["status"] == FAIL
+    assert read_back_lens([{**token(7, 7), "lens": []}])["status"] == FAIL
+    disagrees = read_back_lens([token(7, 9)])
+    assert disagrees["status"] == FAIL and "reads '<7>'" in disagrees["detail"]
+    agrees = read_back_lens([{"type": "started"}, token(7, 7)])
+    assert agrees["status"] == PASS
+    assert agrees["detail"] == "2 blocks x 1 tokens; '<7>' first leads at block 1"
 
 
 def test_read_back_fails_without_frames_and_model_lists_are_validated(tmp_path):

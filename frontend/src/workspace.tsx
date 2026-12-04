@@ -71,6 +71,7 @@ function useWorkspaceState() {
   const [attentionTarget, setAttentionTarget] = useState<{
     run: string;
     position: number;
+    layer?: number;
   } | null>(null);
   const version = useRef(0);
   const runs = useRuns();
@@ -187,9 +188,14 @@ function useWorkspaceState() {
       await runs.refresh();
       const desired = params.get("view");
       if (
-        ["explore", "playground", "attention", "compare", "query"].includes(
-          desired || "",
-        )
+        [
+          "explore",
+          "playground",
+          "lens",
+          "attention",
+          "compare",
+          "query",
+        ].includes(desired || "")
       )
         setView(desired as View);
       setBooted(true);
@@ -269,12 +275,13 @@ function useWorkspaceState() {
       setScanRevision((v) => v + 1);
     },
     attentionTarget,
-    inspectAttention: () => {
+    inspectAttention: (block?: number) => {
       const event = runs.tokens[runs.tokenIndex];
       if (event && runs.run)
         setAttentionTarget({
           run: runs.run.id,
           position: event.context_position,
+          layer: block,
         });
       setView("attention");
     },

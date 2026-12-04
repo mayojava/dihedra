@@ -42,6 +42,7 @@ class RunRequest(StrictModel):
     chat: bool = True
     trace_layers: list[int] = Field(default_factory=list, max_length=8)
     capture_attention: bool = False
+    capture_lens: bool = False
 
 
 class Comparison(StrictModel):

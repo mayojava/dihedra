@@ -2181,3 +2181,127 @@ body > div {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+#dihedra-app .la-lens-metric {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-lens-metric select {
+  font-size: 12px;
+  max-width: 100%;
+}
+#dihedra-app .la-lens-main {
+  min-width: 0;
+}
+#dihedra-app .la-lens-scroll {
+  overflow-x: auto;
+  margin-top: 10px;
+  border: 1px solid var(--la-line);
+  border-radius: 7px;
+  background: var(--la-paper);
+}
+#dihedra-app .la-lens-grid {
+  --la-lens-row: 30px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: 66px;
+  grid-auto-columns: 78px;
+  gap: 2px;
+  padding: 8px 8px 8px 0;
+  width: max-content;
+}
+#dihedra-app .la-lens-corner,
+#dihedra-app .la-lens-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--la-paper);
+}
+#dihedra-app .la-lens-label {
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  font:
+    10px ui-monospace,
+    monospace;
+  color: var(--la-muted);
+  white-space: nowrap;
+}
+#dihedra-app .la-lens-label[data-selected="true"] {
+  color: var(--la-accent);
+  font-weight: 600;
+}
+#dihedra-app .la-lens-head,
+#dihedra-app .la-lens-cell {
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#dihedra-app .la-lens-head {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 2px 6px 5px;
+  font:
+    11px/1.35 ui-monospace,
+    monospace;
+}
+#dihedra-app .la-lens-head span {
+  display: block;
+  font-size: 9px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-lens-head[aria-pressed="true"] {
+  border-bottom-color: var(--la-accent);
+  color: var(--la-accent);
+}
+#dihedra-app .la-lens-cell {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0 6px;
+  background: var(--la-soft);
+  font:
+    10px ui-monospace,
+    monospace;
+}
+#dihedra-app .la-lens-cell[data-match="true"] {
+  box-shadow: inset 3px 0 0 currentColor;
+  padding-left: 9px;
+}
+#dihedra-app .la-lens-cell[aria-pressed="true"] {
+  outline: 2px solid var(--la-accent);
+  outline-offset: 1px;
+}
+#dihedra-app .la-table.la-lens-table th:first-child {
+  width: 56px;
+}
+#dihedra-app .la-table.la-lens-table th.la-num {
+  width: 92px;
+}
+#dihedra-app .la-table.la-lens-table th.la-num:last-child {
+  width: 56px;
+}
+#dihedra-app #lens-selected-token {
+  font-size: 19px;
+  margin: 12px 0 5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#dihedra-app #lens-story {
+  margin: 12px 0 16px;
+  line-height: 1.6;
+}
+#dihedra-app #lens-top .la-prob span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  #dihedra-app .la-lens-grid {
+    --la-lens-row: 44px;
+  }
+}

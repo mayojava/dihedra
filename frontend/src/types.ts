@@ -1,4 +1,5 @@
-export type View = "explore" | "playground" | "attention" | "compare" | "query";
+export type View =
+  "explore" | "playground" | "lens" | "attention" | "compare" | "query";
 export type Device = "auto" | "cpu" | "metal" | "mps" | "cuda";
 export interface Model {
   id: string;
@@ -18,8 +19,10 @@ export interface Model {
   capabilities: {
     attention: boolean;
     activations: boolean;
+    lens: boolean;
     attention_reason: string;
     activations_reason: string;
+    lens_reason: string;
   };
   inference_ready: boolean;
   inference_reasons: string[];
@@ -164,6 +167,21 @@ export interface Generation {
   chat: boolean;
   trace_layers: number[];
   capture_attention: boolean;
+  /** Absent on runs saved before the logit lens existed. */
+  capture_lens?: boolean;
+}
+export interface Candidate {
+  id: number;
+  text: string;
+  probability: number;
+}
+/** One block's output read as a next-token prediction (logit lens). */
+export interface LensRow {
+  layer: number;
+  top: Candidate[];
+  /** Probability and rank this block gives the token that was actually produced. */
+  probability: number;
+  rank: number;
 }
 export interface TokenEvent {
   type: "token";
@@ -175,9 +193,10 @@ export interface TokenEvent {
   response: string;
   phase: string;
   context_position: number;
-  candidates: { id: number; text: string; probability: number }[];
+  candidates: Candidate[];
   other_probability: number;
   activations: { layer: number; rms: number; mean: number }[];
+  lens?: LensRow[];
 }
 export type RunEvent =
   | TokenEvent

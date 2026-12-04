@@ -3,6 +3,7 @@ import {
   Search,
   FolderOpen,
   GitCompareArrows,
+  Layers,
   MessageSquare,
   Network,
   Scan,
@@ -11,6 +12,7 @@ import { message, n } from "./api";
 import { useDihedra, WorkspaceProvider } from "./workspace";
 import { Explore } from "./components/Explore";
 import { Playground } from "./components/Playground";
+import { Lens } from "./components/Lens";
 import { Attention } from "./components/Attention";
 import { Compare } from "./components/Compare";
 import { Query } from "./components/Query";
@@ -28,6 +30,11 @@ const titles: Record<View, [string, string, string]> = {
     "The prompt laboratory",
     "From a prompt to a prediction.",
     "Real local generation, linked to the tensors you inspect.",
+  ],
+  lens: [
+    "The logit lens",
+    "Watch an answer form.",
+    "Read every block’s best guess for the next token, from the first block to the last.",
   ],
   attention: [
     "The attention observatory",
@@ -48,6 +55,7 @@ const titles: Record<View, [string, string, string]> = {
 const navigation = [
   { view: "explore", label: "Explore", Icon: Scan },
   { view: "playground", label: "Playground", Icon: MessageSquare },
+  { view: "lens", label: "Lens", Icon: Layers },
   { view: "attention", label: "Attention", Icon: Network },
   { view: "compare", label: "Compare", Icon: GitCompareArrows },
   { view: "query", label: "Query", Icon: Database },
@@ -242,6 +250,7 @@ function Shell() {
           <div id="workspaces" hidden={!model}>
             <Explore />
             <Playground />
+            <Lens />
             <Attention />
             <Compare />
             <Query />
