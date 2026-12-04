@@ -16,7 +16,14 @@ from huggingface_hub import ModelCardData, ModelInfo
 
 from dihedra.app import create_app
 from dihedra.catalog import Catalog
-from dihedra.hub import HubDownloads, HubError, HubProvider, file_record, safe_file
+from dihedra.hub import (
+    UNREACHABLE,
+    HubDownloads,
+    HubError,
+    HubProvider,
+    file_record,
+    safe_file,
+)
 
 SHA = "a" * 40
 
@@ -464,3 +471,162 @@ def test_downloaded_checkpoint_generates_with_real_attention(
         assert response.status_code == 200
         assert len(response.json()["values"]) == 2
         assert response.json()["values"][0] == [1.0, 0.0]
+
+
+@contextmanager
+def unreliable_server(contents, plan):
+    """Serve byte ranges, letting plan(attempt, payload) misbehave.
+
+    plan returns an HTTP error status, or the pieces to send before the connection
+    closes. Fewer bytes than the declared length is a dropped connection.
+    """
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            data = contents[self.path.lstrip("/")]
+            start, end = map(
+                int, re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups()
+            )
+            requests.append(start)
+            payload = data[start : end + 1]
+            action = plan(len(requests), payload)
+            if isinstance(action, int):
+                self.send_error(action)
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            try:
+                for piece in action:
+                    self.wfile.write(piece)
+                    self.wfile.flush()
+            except OSError:
+                pass  # The client gave up on this connection.
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def gguf_download(tmp_path, tiny_gguf, monkeypatch, waits):
+    import dihedra.hub as hub
+
+    monkeypatch.setattr(hub, "RETRY_WAITS", waits)
+    path = tiny_gguf[0]
+    contents = {path.name: path.read_bytes()}
+    provider = provider_for(tmp_path, contents)
+    return contents, provider, HubDownloads(Catalog(tmp_path / "data"), provider)
+
+
+def test_dropped_connections_resume_without_the_user(tmp_path, tiny_gguf, monkeypatch):
+    contents, provider, manager = gguf_download(
+        tmp_path, tiny_gguf, monkeypatch, waits=(0.01,)
+    )
+    (name, data), fifth = *contents.items(), len(next(iter(contents.values()))) // 5
+
+    # Every connection delivers a fifth of the file and drops. Each attempt adds bytes,
+    # so the single pause in the budget is never used up.
+    def plan(attempt, payload):
+        return [payload[:fifth]] if attempt < 5 else [payload]
+
+    with unreliable_server(contents, plan) as (base, requests):
+        local_metadata(monkeypatch, provider, base, contents)
+        job = manager.start("example/tiny-model", SHA, name)
+        done = wait_job(manager, job["id"])
+    assert done["status"] == "completed", done
+    assert requests == [0, fifth, 2 * fifth, 3 * fifth, 4 * fifth]
+    assert done["retries"] == 4 and done["downloaded_bytes"] == len(data)
+    assert Path(done["path"]).read_bytes() == data
+    manager.close()
+
+
+def test_download_fails_once_the_connection_stays_down_and_resumes_on_retry(
+    tmp_path, tiny_gguf, monkeypatch
+):
+    contents, provider, manager = gguf_download(
+        tmp_path, tiny_gguf, monkeypatch, waits=(0.01, 0.01)
+    )
+    name = next(iter(contents))
+
+    def plan(attempt, payload):
+        return [payload[:1000]] if attempt == 1 else []
+
+    with unreliable_server(contents, plan) as (base, requests):
+        local_metadata(monkeypatch, provider, base, contents)
+        job = manager.start("example/tiny-model", SHA, name)
+        failed = wait_job(manager, job["id"])
+        assert failed["status"] == "failed" and failed["error"] == UNREACHABLE
+        # The first attempt added bytes; then one more attempt after each pause.
+        assert requests == [0, 1000, 1000]
+    partial = manager._folder(manager.jobs[job["id"]]) / (name + ".incomplete")
+    assert partial.stat().st_size == 1000
+    with file_server(contents) as (base, requests):
+        local_metadata(monkeypatch, provider, base, contents)
+        manager.retry(job["id"])
+        done = wait_job(manager, job["id"])
+        assert done["status"] == "completed" and done["retries"] == 0
+        assert [start for _, start, _ in requests] == [1000]
+    manager.close()
+
+
+def test_access_errors_are_not_retried(tmp_path, tiny_gguf, monkeypatch):
+    contents, provider, manager = gguf_download(
+        tmp_path, tiny_gguf, monkeypatch, waits=(0.01, 0.01)
+    )
+    with unreliable_server(contents, lambda attempt, payload: 403) as (base, requests):
+        local_metadata(monkeypatch, provider, base, contents)
+        job = manager.start("example/tiny-model", SHA, next(iter(contents)))
+        failed = wait_job(manager, job["id"])
+    assert failed["status"] == "failed" and "access denied" in failed["error"]
+    assert requests == [0] and failed["retries"] == 0
+    manager.close()
+
+
+def test_trickling_connection_is_dropped_so_the_transfer_can_resume(
+    tmp_path, monkeypatch
+):
+    import dihedra.hub as hub
+    from dihedra.hub import TransferInterrupted, verify
+
+    monkeypatch.setattr(hub, "STALL_SECONDS", 0.3)
+    monkeypatch.setattr(hub, "STALL_BYTES", 100_000)
+    contents = {"model.gguf": b"01234567" * 100000}
+    provider = provider_for(tmp_path, contents)
+    item = file_record(provider.api.model_info().siblings[0])
+    partial = tmp_path / "model.incomplete"
+    cancelled = threading.Event()
+
+    def trickle(payload):
+        for index in range(200):
+            yield payload[index * 64 : (index + 1) * 64]
+            time.sleep(0.05)
+
+    def plan(attempt, payload):
+        return trickle(payload) if attempt == 1 else [payload]
+
+    with unreliable_server(contents, plan) as (base, requests):
+        local_metadata(monkeypatch, provider, base, contents)
+        started = time.monotonic()
+        with pytest.raises(TransferInterrupted, match="stalled"):
+            provider.transfer(
+                "example/tiny-model", SHA, item, partial, lambda _: None, cancelled
+            )
+        # Given up after the stall window, not after the 10 seconds the trickle lasts.
+        assert time.monotonic() - started < 3
+        received = partial.stat().st_size
+        assert 0 < received < 100_000
+        provider.transfer(
+            "example/tiny-model", SHA, item, partial, lambda _: None, cancelled
+        )
+        assert requests == [0, received] and verify(partial, item, cancelled)

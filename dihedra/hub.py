@@ -26,6 +26,7 @@ from huggingface_hub.errors import (
     RepositoryNotFoundError,
 )
 from huggingface_hub.utils import build_hf_headers, get_session, validate_repo_id
+from urllib3.exceptions import HTTPError as TransportError
 
 from .catalog import ModelError
 from .models import HF_CAPTURE_FAMILIES, causal_model_types
@@ -56,7 +57,17 @@ TOKENIZERS = {
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 HTTP_LARGE_FILE_BYTES = 48 * 1024**3
 HTTP_RANGE_BYTES = 64 * 1024**2
+READ_BYTES = 256 * 1024
+# A connection delivering less than STALL_BYTES per STALL_SECONDS is dropped and resumed.
+STALL_SECONDS = 60
+STALL_BYTES = 64 * 1024
+# Pauses between resume attempts that add no bytes. The budget resets whenever bytes arrive,
+# so a download keeps going over a poor connection and only fails when it stays down.
+RETRY_WAITS = (2, 5, 15, 30, 60)
 SPLIT_GGUF = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.I)
+
+
+UNREACHABLE = "Could not reach Hugging Face or its download server. Check your connection and retry."
 
 
 class HubError(ModelError):
@@ -65,6 +76,20 @@ class HubError(ModelError):
 
 class DownloadCancelled(Exception):
     pass
+
+
+class TransferInterrupted(HubError):
+    """The connection dropped, stalled or returned the wrong bytes; resuming may work."""
+
+
+def transient(exc):
+    """Whether resuming the same transfer could succeed without the user doing anything."""
+    if isinstance(exc, TransferInterrupted):
+        return True
+    if isinstance(exc, HfHubHTTPError):
+        code = exc.response.status_code if exc.response is not None else None
+        return code is None or code >= 500 or code in (408, 429)
+    return isinstance(exc, requests.RequestException)
 
 
 def hub_error(exc):
@@ -84,7 +109,7 @@ def hub_error(exc):
         if code == 429:
             return "Hugging Face rate limit reached. Wait a little, then retry."
     if isinstance(exc, requests.RequestException):
-        return "Could not reach Hugging Face or its download server. Check your connection and retry."
+        return UNREACHABLE
     if isinstance(exc, OSError):
         return "Could not write model files. Check free disk space and data-directory permissions, then retry."
     return "The Hub request or model validation failed. Check this checkpoint's format and try another variant."
@@ -471,7 +496,7 @@ class HubProvider:
                             end,
                             total,
                         ):
-                            raise HubError(
+                            raise TransferInterrupted(
                                 "Download server returned an unexpected byte range. Retry this download."
                             )
                     elif response.status_code == 200 and end == total - 1:
@@ -484,19 +509,32 @@ class HubProvider:
                             "Download server did not support the requested byte range."
                         )
                     before = offset
-                    for chunk in response.iter_content(chunk_size=256 * 1024):
+                    window_start, window_bytes = time.monotonic(), 0
+                    while True:
                         if cancelled.is_set():
                             raise DownloadCancelled()
-                        if chunk:
-                            if offset + len(chunk) > end + 1:
-                                raise HubError(
-                                    "Download exceeded the expected file size."
+                        # read1 returns whatever has arrived, so a trickling connection
+                        # is seen here instead of blocking until a full chunk exists.
+                        try:
+                            chunk = response.raw.read1(READ_BYTES, decode_content=True)
+                        except TransportError as exc:
+                            raise requests.ConnectionError(str(exc)) from exc
+                        if not chunk:
+                            break
+                        if offset + len(chunk) > end + 1:
+                            raise HubError("Download exceeded the expected file size.")
+                        stream.write(chunk)
+                        offset += len(chunk)
+                        report(offset)
+                        window_bytes += len(chunk)
+                        if time.monotonic() - window_start >= STALL_SECONDS:
+                            if window_bytes < STALL_BYTES:
+                                raise TransferInterrupted(
+                                    "The download stalled. Retry to resume the partial file."
                                 )
-                            stream.write(chunk)
-                            offset += len(chunk)
-                            report(offset)
+                            window_start, window_bytes = time.monotonic(), 0
                     if offset <= before or offset != end + 1:
-                        raise HubError(
+                        raise TransferInterrupted(
                             "Download ended early. Retry to resume the partial file."
                         )
 
@@ -636,6 +674,7 @@ class HubDownloads:
             files_done=0,
             files_total=len(job["files"]),
             current_file=None,
+            retries=0,
         )
         self.thread = threading.Thread(
             target=self._run, args=(job, self.cancelled), daemon=True
@@ -664,6 +703,27 @@ class HubDownloads:
             f"{job['repo_id']}@{job['revision']}".encode()
         ).hexdigest()[:20]
         return self.catalog.data_dir / "models" / "hub" / identity
+
+    def _transfer(self, job, item, partial, report, cancelled):
+        """Fetch one file, resuming by itself when the connection drops or stalls."""
+        waits = iter(RETRY_WAITS)
+        while True:
+            before = partial.stat().st_size if partial.exists() else 0
+            try:
+                return self.provider.transfer(
+                    job["repo_id"], job["revision"], item, partial, report, cancelled
+                )
+            except Exception as exc:
+                if cancelled.is_set() or not transient(exc):
+                    raise
+                if (partial.stat().st_size if partial.exists() else 0) > before:
+                    waits = iter(RETRY_WAITS)
+                delay = next(waits, None)
+                if delay is None:
+                    raise
+                self._update(job, retries=job.get("retries", 0) + 1)
+                if cancelled.wait(delay):
+                    raise DownloadCancelled() from exc
 
     def _run(self, job, cancelled):
         completed_bytes = 0
@@ -719,14 +779,7 @@ class HubDownloads:
                             if save:
                                 self.last_saved = now
 
-                        self.provider.transfer(
-                            job["repo_id"],
-                            job["revision"],
-                            item,
-                            partial,
-                            report,
-                            cancelled,
-                        )
+                        self._transfer(job, item, partial, report, cancelled)
                         self._update(job, status="verifying")
                         if not verify(partial, item, cancelled):
                             partial.unlink(missing_ok=True)

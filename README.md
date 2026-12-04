@@ -57,7 +57,7 @@ Click **Browse models** to search Hugging Face, or **Open model** to use existin
 
 1. In **Browse models**, search by model name or an exact `owner/model` ID. Filter by GGUF or Safetensors and sort by download count or recent updates.
 2. Select a result and choose a checkpoint/quantization. The browser shows its download size, license (when supplied), compatibility checks, and attention adapter availability. GGUF runtime compatibility is checked on the first inference run.
-3. Click **Download & open**. Follow byte/file progress, cancel if needed, or resume a partial download after a connection loss or server restart. Completed downloads appear in your local library; **Open model** in the download shelf reopens them.
+3. Click **Download & open**. Follow byte/file progress and cancel if needed. A dropped or stalled connection resumes by itself; if the connection stays down the download stops, and you can resume the partial file later, including after a server restart. Completed downloads appear in your local library; **Open model** in the download shelf reopens them.
 4. Use **Explore**, **Query**, or **Playground** with the downloaded model. A download continues if you close the dialog. Dihedra keeps an active inference run selected until you stop it.
 
 Downloads are pinned to the inspected Hub commit and verified against Hub file checksums before indexing. A GGUF download selects one file; Safetensors downloads include the checkpoint's shard index/weights, configuration, and tokenizer assets. Repository Python code and pickle weights are not downloaded or executed. One browser download runs at a time.
