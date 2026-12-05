@@ -132,11 +132,11 @@ export function HubBrowser({
         if (value.machine) setMachine(value.machine);
         if (window.matchMedia("(max-width: 736px)").matches)
           detailPanel.current?.scrollIntoView({ block: "start" });
-        const compatible = value.variants.filter((v) => v.compatible);
+        const ready = value.variants.filter((v) => v.downloadable);
         setVariantId(
           (
-            compatible.find((v) => /q4_k_m/i.test(v.id)) ||
-            compatible[0] ||
+            ready.find((v) => /q4_k_m/i.test(v.id)) ||
+            ready[0] ||
             value.variants[0]
           )?.id || "",
         );
@@ -532,7 +532,7 @@ export function HubBrowser({
                       {detail.variants.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.label}
-                          {v.compatible ? "" : " · unavailable"}
+                          {v.downloadable ? "" : " · incomplete"}
                         </option>
                       ))}
                     </select>
@@ -559,45 +559,78 @@ export function HubBrowser({
                       <div className="la-hub-capabilities">
                         <div>
                           <span
-                            className={`la-hub-indicator ${variant.compatible ? "" : "la-hub-unavailable"}`}
+                            className={`la-hub-indicator ${variant.can_generate === false || !variant.downloadable ? "la-hub-secondary" : ""}`}
                           />
-                          <strong>
-                            {variant.compatible
-                              ? variant.check === "runtime"
-                                ? "GGUF · runtime check on first run"
-                                : "Compatible checkpoint layout"
-                              : "Unavailable for inference"}
+                          <strong id="hub-generation">
+                            {!variant.downloadable
+                              ? "Files could not be identified"
+                              : variant.can_generate === null
+                                ? "GGUF · llama.cpp checks it when it loads"
+                                : variant.can_generate
+                                  ? "Generates with the installed runtime"
+                                  : "Opens for exploring its weights"}
                           </strong>
                         </div>
-                        <p>
-                          {variant.compatible
-                            ? variant.check === "runtime"
-                              ? "Single-file GGUF. The installed llama.cpp runtime checks its architecture and tokenizer on the first inference run."
-                              : `${variant.family} · built-in Transformers loader. Final validation happens locally after download.`
-                            : variant.reasons.join(" ")}
+                        <p id="hub-generation-note">
+                          {!variant.downloadable
+                            ? variant.problems.join(" ")
+                            : variant.can_generate === null
+                              ? `${variant.family ? `${variant.family} · ` : ""}The installed llama.cpp runtime checks the architecture and tokenizer on the first run.`
+                              : variant.can_generate
+                                ? `${variant.family} · built-in Transformers loader. Final validation happens locally after download.`
+                                : `You can download it and inspect every tensor. Generation is not available: ${variant.notes.join(" ")}`}
                         </p>
-                        <div>
-                          <span className="la-hub-indicator la-hub-secondary" />
-                          <strong>
-                            Attention capture:{" "}
-                            {variant.attention === null
-                              ? "checked after download"
-                              : variant.attention
-                                ? "adapter available"
-                                : "no adapter yet"}
-                          </strong>
-                        </div>
-                        <p>
-                          {variant.attention === null
-                            ? "Native capture adapters cover Qwen2, Qwen3, and Llama."
-                            : "Capture is independent of generation and subject to your run’s token and memory budgets."}
-                        </p>
+                        {variant.can_generate !== false &&
+                          variant.downloadable && (
+                            <>
+                              <div>
+                                <span className="la-hub-indicator la-hub-secondary" />
+                                <strong>
+                                  Attention capture:{" "}
+                                  {variant.attention === null
+                                    ? "checked after download"
+                                    : variant.attention
+                                      ? "tested for this architecture"
+                                      : variant.format === "gguf"
+                                        ? "not available for this architecture yet"
+                                        : "available to try, untested"}
+                                </strong>
+                              </div>
+                              <p>
+                                {variant.format === "gguf"
+                                  ? "Native capture covers Qwen2, Qwen3, and Llama GGUF files."
+                                  : variant.attention
+                                    ? "Capture is independent of generation and subject to your run’s token and memory budgets."
+                                    : "Capture is off by default here. Dihedra checks what it captures and stops the run if the values are wrong."}
+                              </p>
+                            </>
+                          )}
                       </div>
+                      {!!detail.accessories?.length && (
+                        <p
+                          className="la-small la-muted la-hub-footnote"
+                          id="hub-accessories"
+                        >
+                          Also in this repository:{" "}
+                          {detail.accessories
+                            .slice(0, 4)
+                            .map(
+                              (file) =>
+                                `${file.name} (${file.kind}, ${bytes(file.size)})`,
+                            )
+                            .join(", ")}
+                          {detail.accessories.length > 4
+                            ? ` and ${detail.accessories.length - 4} more`
+                            : ""}
+                          . These are not language models on their own, so they
+                          are not offered as checkpoints.
+                        </p>
+                      )}
                       <button
                         id="hub-download"
                         className="la-button la-primary la-full"
                         disabled={
-                          !variant.compatible ||
+                          !variant.downloadable ||
                           (!selectedJob && busy) ||
                           opening !== null
                         }
@@ -640,9 +673,9 @@ export function HubBrowser({
                     />
                   )}
                   <p className="la-hub-note">
-                    Dihedra can show this model but not download it: it has no
-                    single-file GGUF or complete Safetensors checkpoint at the
-                    top of the repository.
+                    This repository has no GGUF or Safetensors files, the two
+                    weight formats Dihedra reads, so there is nothing here it
+                    can download.
                   </p>
                   <ModelProfile
                     id="hub-model-profile"

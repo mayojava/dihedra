@@ -20,6 +20,8 @@ export interface Model {
     attention: boolean;
     activations: boolean;
     lens: boolean;
+    /** Capture is tested for this architecture, so it is on by default. */
+    verified: boolean;
     attention_reason: string;
     activations_reason: string;
     lens_reason: string;
@@ -311,8 +313,12 @@ export interface HubVariant {
   label: string;
   format: "gguf" | "safetensors";
   size: number;
-  compatible: boolean;
-  reasons: string[];
+  /** Its files could be identified. Nothing else stops a download but disk space. */
+  downloadable: boolean;
+  problems: string[];
+  /** Whether the installed runtime can generate with it; null when only loading it can tell. */
+  can_generate: boolean | null;
+  notes: string[];
   family: string | null;
   attention: boolean | null;
   check: "config" | "runtime";
@@ -320,8 +326,15 @@ export interface HubVariant {
   needs?: HubNeeds;
   fit?: HubFit;
 }
+export interface HubAccessory {
+  name: string;
+  size: number;
+  kind: string;
+}
 export interface HubModel extends HubCard {
   machine?: HubMachine;
+  /** GGUF files that are not language models on their own, such as vision projectors. */
+  accessories?: HubAccessory[];
   profile?: ModelProfileData;
   revision: string;
   url: string;

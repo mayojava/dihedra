@@ -47,11 +47,14 @@ export function Playground() {
       attention_max_bytes:
         runtime?.generation.attention_max_bytes ?? 64 * 1024 ** 2,
       max_new_tokens: runtime?.generation.max_new_tokens ?? 64,
+      // Capture starts on only where it is tested for the architecture.
       capture_attention:
-        Boolean(model?.capabilities.attention) &&
+        Boolean(model?.capabilities.attention && model.capabilities.verified) &&
         (runtime?.generation.max_new_tokens ?? 64) <
           (runtime?.generation.attention_context_length ?? 128),
-      capture_lens: Boolean(model?.capabilities.lens),
+      capture_lens: Boolean(
+        model?.capabilities.lens && model.capabilities.verified,
+      ),
       chat: Boolean(model?.has_chat_template),
       device: (model?.format === "gguf"
         ? ["auto", "cpu", "metal"]
@@ -60,7 +63,9 @@ export function Playground() {
         ? old.device
         : "auto",
     }));
-    setCapture(Boolean(model?.capabilities.activations));
+    setCapture(
+      Boolean(model?.capabilities.activations && model.capabilities.verified),
+    );
   }, [
     model?.id,
     runtime?.generation.context_length,
@@ -282,6 +287,20 @@ export function Playground() {
               Capture selected block’s activations
             </label>
           </div>
+          <p
+            className="la-note"
+            id="capture-untested"
+            hidden={
+              !model ||
+              model.capabilities.verified ||
+              !(model.capabilities.attention || model.capabilities.lens)
+            }
+            style={{ marginTop: 12 }}
+          >
+            <strong>Capture is untested for {model?.family}.</strong>It is off
+            by default. Dihedra checks what it captures and stops the run if the
+            values are wrong, so turn capture off again if a run fails.
+          </p>
           <label className="la-check" style={{ marginTop: 12 }}>
             <input
               type="checkbox"

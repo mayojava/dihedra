@@ -184,15 +184,20 @@ def test_failing_models_and_keep_models_leave_downloads_in_place(tmp_path, repos
 
 
 def test_variant_choice_prefers_common_quantizations():
-    def variant(name, size, compatible=True):
-        return {"id": name, "format": "gguf", "size": size, "compatible": compatible}
+    def variant(name, size, downloadable=True):
+        return {
+            "id": name,
+            "format": "gguf",
+            "size": size,
+            "downloadable": downloadable,
+        }
 
     details = {
         "variants": [
             variant("model-F16.gguf", 900),
             variant("model-Q8_0.gguf", 500),
             variant("model.Q4_K_M.gguf", 300),
-            variant("model-Q2_K-00001-of-00002.gguf", 100, compatible=False),
+            variant("model-Q2_K-00001-of-00002.gguf", 100, downloadable=False),
         ]
     }
     spec = {"repo": "example/model", "format": "gguf"}

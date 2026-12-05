@@ -87,8 +87,10 @@ def test_non_qwen_inference_capture_and_reference_parity(tmp_path, local_model):
         assert model["family"] == family and model["inference_ready"], model
         assert not model["has_chat_template"]
         assert model["config"]["hidden_size"] == 32
-        capture = family != "gpt_neo"
-        assert model["capabilities"]["attention"] == capture
+        # GPT-Neo is outside the tested list: capture is offered, and off by default.
+        capture = True
+        assert model["capabilities"]["attention"] and model["capabilities"]["lens"]
+        assert model["capabilities"]["verified"] == (family != "gpt_neo")
         settings = dict(
             model_id=model["id"],
             prompt="Hello world",
@@ -281,3 +283,31 @@ def test_llama_gguf_attention_is_from_native_non_qwen_execution(tmp_path, device
                 assert values["execution_device"]["backend"] == (
                     "Metal" if device == "metal" else "CPU"
                 )
+
+
+def test_gguf_that_llama_cpp_cannot_load_says_what_that_means(tmp_path, tiny_qwen):
+    from conftest import write_gguf
+
+    path, _ = write_gguf(tmp_path / "future.gguf", tiny_qwen[1], "futurearch")
+    with TestClient(create_app(tmp_path / "app")) as client:
+        client.get("/")
+        model = client.post("/api/models", json={"path": str(path)}).json()
+        # Nothing about the file says it cannot run, so it is offered and explorable.
+        assert model["family"] == "futurearch" and model["inference_ready"]
+        assert model["tensor_count"] > 0
+        run = wait(
+            client,
+            client.post(
+                "/api/runs",
+                json={
+                    "model_id": model["id"],
+                    "prompt": "Hello",
+                    "chat": False,
+                    "device": "cpu",
+                    "max_new_tokens": 2,
+                },
+            ).json()["id"],
+        )
+        assert run["status"] == "failed"
+        assert "llama.cpp could not load this file" in run["error"]
+        assert "'futurearch'" in run["error"] and "newer than" in run["error"]

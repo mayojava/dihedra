@@ -29,13 +29,13 @@ SHA = "a" * 40
 
 
 def info_for(contents, **overrides):
-    return ModelInfo(
-        id="example/tiny-model",
-        sha=SHA,
-        pipeline_tag="text-generation",
-        tags=["safetensors"],
-        cardData=ModelCardData(license="apache-2.0").to_dict(),
-        siblings=[
+    fields = {
+        "id": "example/tiny-model",
+        "sha": SHA,
+        "pipeline_tag": "text-generation",
+        "tags": ["safetensors"],
+        "cardData": ModelCardData(license="apache-2.0").to_dict(),
+        "siblings": [
             {
                 "rfilename": name,
                 "size": len(data),
@@ -45,8 +45,8 @@ def info_for(contents, **overrides):
             }
             for name, data in contents.items()
         ],
-        **overrides,
-    )
+    }
+    return ModelInfo(**{**fields, **overrides})
 
 
 def provider_for(tmp_path, contents, **overrides):
@@ -66,7 +66,7 @@ def contents_for(folder):
     return {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
 
 
-def test_compatible_bundle_pins_revision_and_excludes_code(tmp_path, tiny_qwen):
+def test_bundle_pins_revision_and_excludes_code(tmp_path, tiny_qwen):
     contents = contents_for(tiny_qwen[0])
     contents.update(
         {
@@ -79,8 +79,10 @@ def test_compatible_bundle_pins_revision_and_excludes_code(tmp_path, tiny_qwen):
     detail = provider.details("example/tiny-model")
     variant = detail["variants"][0]
     assert detail["revision"] == SHA
-    assert variant["compatible"] and variant["attention"]
-    assert variant["family"] == "qwen2"
+    assert variant["downloadable"] and variant["can_generate"]
+    assert variant["problems"] == variant["notes"] == []
+    assert variant["attention"] and variant["family"] == "qwen2"
+    assert detail["accessories"] == []
     names = {f["name"] for f in variant["files"]}
     assert {"config.json", "model.safetensors", "tokenizer.json"} <= names
     assert not {"evil.py", "pytorch_model.bin", "unused.safetensors"} & names
@@ -90,14 +92,14 @@ def test_compatible_bundle_pins_revision_and_excludes_code(tmp_path, tiny_qwen):
 
 
 @pytest.mark.parametrize(
-    "change,reason",
+    "change,note",
     [
-        ({"model_type": "custom"}, "built-in"),
-        ({"quantization_config": {"quant_method": "gptq"}}, "Quantized"),
+        ({"model_type": "custom"}, "no text-generation loader for 'custom'"),
+        ({"quantization_config": {"quant_method": "gptq"}}, "quantized"),
     ],
 )
-def test_unsupported_layouts_do_not_offer_inference(
-    tmp_path, tiny_qwen, change, reason
+def test_what_the_runtime_cannot_generate_with_is_a_note_not_a_refusal(
+    tmp_path, tiny_qwen, change, note
 ):
     contents = contents_for(tiny_qwen[0])
     config = json.loads(contents["config.json"])
@@ -105,8 +107,23 @@ def test_unsupported_layouts_do_not_offer_inference(
     variant = provider_for(tmp_path, contents).details("example/tiny-model")[
         "variants"
     ][0]
-    assert not variant["compatible"]
-    assert reason in " ".join(variant["reasons"])
+    assert variant["downloadable"] and variant["problems"] == []
+    assert variant["can_generate"] is False
+    assert note in " ".join(variant["notes"])
+    assert {"config.json", "model.safetensors"} <= {f["name"] for f in variant["files"]}
+
+
+def test_weights_without_config_or_tokenizer_can_still_be_downloaded(
+    tmp_path, tiny_qwen
+):
+    contents = {"model.safetensors": contents_for(tiny_qwen[0])["model.safetensors"]}
+    variant = provider_for(tmp_path, contents).details("example/tiny-model")[
+        "variants"
+    ][0]
+    assert variant["downloadable"] and variant["can_generate"] is False
+    assert [f["name"] for f in variant["files"]] == ["model.safetensors"]
+    notes = " ".join(variant["notes"])
+    assert "config.json is missing" in notes and "No tokenizer files" in notes
 
 
 def test_sharded_bundle_and_missing_shard(tmp_path, tiny_qwen):
@@ -125,31 +142,72 @@ def test_sharded_bundle_and_missing_shard(tmp_path, tiny_qwen):
     variant = provider_for(tmp_path, contents).details("example/tiny-model")[
         "variants"
     ][0]
-    assert variant["compatible"]
+    assert variant["downloadable"] and variant["can_generate"]
     assert len([f for f in variant["files"] if f["name"].endswith(".safetensors")]) == 2
     del contents["model-00002-of-00002.safetensors"]
     variant = provider_for(tmp_path, contents).details("example/tiny-model")[
         "variants"
     ][0]
-    assert not variant["compatible"] and "missing" in " ".join(variant["reasons"])
+    # Files that cannot be identified are the one thing that stops a download.
+    assert not variant["downloadable"] and "missing" in " ".join(variant["problems"])
 
 
-def test_gguf_variants_reject_splits_projectors_and_unsafe_paths(tmp_path):
+def test_gguf_parts_group_into_one_checkpoint_and_accessories_are_listed_apart(
+    tmp_path,
+):
     contents = {
         name: b"data"
         for name in [
             "model-Q4_K_M.gguf",
             "model-Q8_0.gguf",
-            "model-00001-of-00002.gguf",
+            "Q6_K/model-Q6_K-00001-of-00003.gguf",
+            "Q6_K/model-Q6_K-00002-of-00003.gguf",
+            "Q6_K/model-Q6_K-00003-of-00003.gguf",
+            "model-Q2_K-00001-of-00002.gguf",
             "mmproj-f16.gguf",
+            "model-imatrix.gguf",
+            "MTP/mtp-model-Q8_0.gguf",
         ]
     }
-    variants = provider_for(tmp_path, contents).details("example/tiny-model")[
-        "variants"
+    # A repository of image-and-text GGUF builds is offered like any other.
+    provider = provider_for(tmp_path, contents, pipeline_tag="image-text-to-text")
+    detail = provider.details("example/tiny-model")
+    variants = {v["id"]: v for v in detail["variants"]}
+    assert list(variants) == [
+        "Q6_K/model-Q6_K-00001-of-00003.gguf",
+        "model-Q2_K-00001-of-00002.gguf",
+        "model-Q4_K_M.gguf",
+        "model-Q8_0.gguf",
     ]
-    assert len(variants) == 4
-    assert sum(v["compatible"] for v in variants) == 2
+    split = variants["Q6_K/model-Q6_K-00001-of-00003.gguf"]
+    assert split["label"] == "Q6_K/model-Q6_K · 3 parts"
+    assert [f["name"] for f in split["files"]] == sorted(
+        name for name in contents if name.startswith("Q6_K/")
+    )
+    assert split["size"] == 12 and split["needs"]["download_bytes"] == 12
+    assert split["downloadable"] and split["can_generate"] is None
+    incomplete = variants["model-Q2_K-00001-of-00002.gguf"]
+    assert not incomplete["downloadable"]
+    assert incomplete["problems"] == [
+        "The repository lists 1 of this checkpoint's 2 parts."
+    ]
+    assert all(
+        v["downloadable"] and v["notes"] == []
+        for v in (variants["model-Q4_K_M.gguf"], variants["model-Q8_0.gguf"])
+    )
+    variants = list(variants.values())
+    assert sorted((a["name"], a["kind"]) for a in detail["accessories"]) == [
+        ("MTP/mtp-model-Q8_0.gguf", "multi-token prediction head"),
+        ("mmproj-f16.gguf", "vision projector"),
+        ("model-imatrix.gguf", "importance matrix"),
+    ]
     assert all(v["attention"] is None and v["check"] == "runtime" for v in variants)
+    # The architecture the repository declares says whether attention can be captured.
+    provider.api.model_info().gguf = {"architecture": "qwen3"}
+    declared = provider.details("example/tiny-model")["variants"][0]
+    assert declared["family"] == "qwen3" and declared["attention"] is True
+    provider.api.model_info().gguf = {"architecture": "qwen4exp"}
+    assert provider.details("example/tiny-model")["variants"][0]["attention"] is False
     for name in ["../escape.gguf", "/absolute.gguf", "foo\\bar.gguf", "a/../b.gguf"]:
         with pytest.raises(HubError):
             safe_file(name)
@@ -473,6 +531,176 @@ def test_downloaded_checkpoint_generates_with_real_attention(
         assert response.json()["values"][0] == [1.0, 0.0]
 
 
+def test_any_safetensors_file_can_be_downloaded_and_explored_on_its_own(
+    tmp_path, tiny_qwen, monkeypatch
+):
+    weights = contents_for(tiny_qwen[0])["model.safetensors"]
+    # An image generator keeps its weights in folders, with no checkpoint at the top.
+    contents = {
+        "model_index.json": b"{}",
+        "transformer/diffusion_pytorch_model.safetensors": weights,
+        "vae/diffusion_pytorch_model.safetensors": weights,
+        "vae/config.json": b"{}",
+    }
+    provider = provider_for(tmp_path, contents, pipeline_tag="text-to-image")
+    app = create_app(tmp_path / "data")
+    app.state.hub.provider = provider
+    chosen = "transformer/diffusion_pytorch_model.safetensors"
+    with file_server(contents) as (base, requests), TestClient(app) as client:
+        nested_metadata(monkeypatch, base, contents)
+        client.get("/")
+        detail = client.get(
+            "/api/hub/model", params={"repo_id": "example/tiny-model"}
+        ).json()
+        assert [v["id"] for v in detail["variants"]] == [
+            chosen,
+            "vae/diffusion_pytorch_model.safetensors",
+        ]
+        variant = detail["variants"][0]
+        assert variant["label"] == f"{chosen} · weights only"
+        assert variant["downloadable"] and variant["can_generate"] is False
+        assert "no model configuration" in variant["notes"][0]
+        response = client.post(
+            "/api/hub/downloads",
+            json={
+                "repo_id": "example/tiny-model",
+                "revision": SHA,
+                "variant_id": chosen,
+            },
+        )
+        assert response.status_code == 200, response.text
+        job = wait_job(app.state.hub, response.json()["id"])
+        assert job["status"] == "completed", job
+        assert [name for name, _, _ in requests] == [chosen]
+        model = client.get("/api/models").json()[0]
+        assert model["tensor_count"] > 0 and not model["inference_ready"]
+        assert Path(model["source"]).name == "diffusion_pytorch_model.safetensors"
+
+
+def nested_metadata(monkeypatch, base, contents):
+    """Like local_metadata, for files that sit in folders of the repository."""
+    import huggingface_hub
+
+    def metadata(url, **kwargs):
+        name = url.split(f"/resolve/{SHA}/", 1)[1]
+        return SimpleNamespace(
+            size=len(contents[name]), commit_hash=SHA, location=f"{base}/{name}"
+        )
+
+    monkeypatch.setattr(huggingface_hub, "get_hf_file_metadata", metadata)
+
+
+def test_split_checkpoint_in_an_image_and_text_repository_downloads_and_generates(
+    tmp_path, tiny_qwen, monkeypatch
+):
+    from conftest import write_gguf
+    from test_api import wait
+
+    source = tmp_path / "source"
+    source.mkdir()
+    write_gguf(source / "tiny-qwen-q4.gguf", tiny_qwen[1], split_max_tensors=9)
+    contents = {f"Q4_0/{part.name}": part.read_bytes() for part in source.iterdir()}
+    contents["mmproj-f16.gguf"] = b"projector"
+    first = "Q4_0/tiny-qwen-q4-00001-of-00003.gguf"
+    provider = provider_for(tmp_path, contents, pipeline_tag="image-text-to-text")
+    app = create_app(tmp_path / "data")
+    app.state.hub.provider = provider
+    with file_server(contents) as (base, requests), TestClient(app) as client:
+        nested_metadata(monkeypatch, base, contents)
+        client.get("/")
+        detail = client.get(
+            "/api/hub/model", params={"repo_id": "example/tiny-model"}
+        ).json()
+        assert [v["id"] for v in detail["variants"]] == [first]
+        assert detail["variants"][0]["label"] == "Q4_0/tiny-qwen-q4 · 3 parts"
+        assert [a["kind"] for a in detail["accessories"]] == ["vision projector"]
+        response = client.post(
+            "/api/hub/downloads",
+            json={
+                "repo_id": "example/tiny-model",
+                "revision": SHA,
+                "variant_id": first,
+            },
+        )
+        assert response.status_code == 200, response.text
+        job = wait_job(app.state.hub, response.json()["id"])
+        assert job["status"] == "completed", job
+        assert job["files_total"] == 3
+        assert job["total_bytes"] == sum(
+            len(data) for name, data in contents.items() if name.startswith("Q4_0/")
+        )
+        assert {name for name, _, _ in requests} == set(contents) - {"mmproj-f16.gguf"}
+        model = client.get("/api/models").json()[0]
+        assert model["id"] == job["model_id"] and model["name"] == "tiny-qwen-q4"
+        assert len(model["files"]) == 3 and model["inference_ready"]
+        run = wait(
+            client,
+            client.post(
+                "/api/runs",
+                json={
+                    "model_id": model["id"],
+                    "prompt": "Hello world",
+                    "chat": False,
+                    "device": "cpu",
+                    "max_new_tokens": 2,
+                    "temperature": 0,
+                },
+            ).json()["id"],
+        )
+        assert run["status"] == "completed", run
+
+
+def test_checkpoint_the_runtime_cannot_generate_with_still_downloads_and_opens(
+    tmp_path, tiny_qwen, monkeypatch
+):
+    contents = contents_for(tiny_qwen[0])
+    config = json.loads(contents["config.json"])
+    contents["config.json"] = json.dumps({**config, "model_type": "custom"}).encode()
+    provider = provider_for(tmp_path, contents, pipeline_tag="image-text-to-text")
+    app = create_app(tmp_path / "data")
+    app.state.hub.provider = provider
+    with file_server(contents) as (base, _), TestClient(app) as client:
+        local_metadata(monkeypatch, provider, base, contents)
+        client.get("/")
+        response = client.post(
+            "/api/hub/downloads",
+            json={
+                "repo_id": "example/tiny-model",
+                "revision": SHA,
+                "variant_id": "safetensors",
+            },
+        )
+        assert response.status_code == 200, response.text
+        job = wait_job(app.state.hub, response.json()["id"])
+        assert job["status"] == "completed", job
+        model = client.get("/api/models").json()[0]
+        # The weights are there to explore; the reason generation is off is stated.
+        assert model["tensor_count"] > 0 and not model["inference_ready"]
+        assert "no built-in text-generation model for 'custom'" in " ".join(
+            model["inference_reasons"]
+        )
+        tensor = client.get(f"/api/models/{model['id']}/tensors").json()["items"][0]
+        tile = client.post(f"/api/tensors/{tensor['id']}/tile", json={})
+        assert tile.status_code == 200 and tile.json()["values"]
+
+        # Only a checkpoint whose files cannot be identified is refused.
+        del contents["model.safetensors"]
+        contents["model.safetensors.index.json"] = json.dumps(
+            {"weight_map": {"a": "missing.safetensors"}}
+        ).encode()
+        app.state.hub.provider = provider_for(tmp_path, contents)
+        refused = client.post(
+            "/api/hub/downloads",
+            json={
+                "repo_id": "example/tiny-model",
+                "revision": SHA,
+                "variant_id": "safetensors",
+            },
+        )
+        assert refused.status_code == 400
+        assert "missing or unsupported weight file" in refused.json()["detail"]
+
+
 @contextmanager
 def unreliable_server(contents, plan):
     """Serve byte ranges, letting plan(attempt, payload) misbehave.
@@ -776,16 +1004,22 @@ def test_details_size_each_checkpoint_for_this_machine(
     )
     assert on_gpu[1]["fit"]["device"] == "cpu"
 
-    # Other kinds of model are listed and sized, and Dihedra says it cannot run them.
+    # A repository's task tag changes nothing: only this machine limits a checkpoint.
     info.pipeline_tag = "image-text-to-text"
     on_machine(monkeypatch, disk_free_bytes=1)
     other = provider.details("example/tiny-model")
     assert other["task"] == "image-text-to-text"
-    assert all(not v["compatible"] and v["reasons"] for v in other["variants"])
+    assert all(v["downloadable"] and v["notes"] == [] for v in other["variants"])
+    assert other["variants"][0]["can_generate"] is True
     assert all(v["fit"]["verdict"] == "no_space" for v in other["variants"])
-    assert (
-        other["variants"][0]["needs"]["memory_bytes"] == local["needs"]["memory_bytes"]
-    )
+    assert other["variants"][0]["needs"]["memory_bytes"] == int(24e9 * 1.15) + 2**29
+
+    # Weights Transformers cannot load are never converted, so they are sized as stored.
+    config = json.loads(contents["config.json"])
+    contents["config.json"] = json.dumps({**config, "model_type": "custom"}).encode()
+    stored = provider.details("example/tiny-model")["variants"][0]
+    assert stored["can_generate"] is False
+    assert stored["needs"]["memory_bytes"] == local["needs"]["memory_bytes"]
 
 
 def test_search_api_accepts_a_task_and_rejects_malformed_ones(tmp_path):

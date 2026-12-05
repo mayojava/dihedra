@@ -79,7 +79,7 @@ def pick_variant(details, spec):
         raise HubError(f"This repository has no {spec['format']} checkpoint.")
     if spec["format"] == "safetensors":
         return variants[0]
-    usable = [v for v in variants if v["compatible"]]
+    usable = [v for v in variants if v["downloadable"]]
     for wanted in spec.get("prefer", GGUF_PREFERENCE):
         for variant in usable:
             if wanted.lower() in variant["id"].lower():
@@ -183,9 +183,15 @@ class Sweep:
         row.update(
             variant=variant["id"], size_bytes=variant["size"], family=variant["family"]
         )
-        if not variant["compatible"]:
-            reasons = " ".join(variant["reasons"])
-            row["download"] = stage(SKIP, f"The Hub browser declines it: {reasons}")
+        if not variant["downloadable"]:
+            problems = " ".join(variant["problems"])
+            row["download"] = stage(SKIP, f"It cannot be downloaded: {problems}")
+            return row
+        if variant["can_generate"] is False:
+            notes = " ".join(variant["notes"])
+            row["download"] = stage(
+                SKIP, f"The installed runtime cannot generate with it: {notes}"
+            )
             return row
         if self.max_bytes and variant["size"] > self.max_bytes:
             row["download"] = stage(

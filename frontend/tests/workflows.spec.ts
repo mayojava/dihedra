@@ -333,16 +333,25 @@ test("runs non-Qwen models and keeps generation independent of capture", async (
   await expect(page.locator("#run-status")).toContainText("Complete");
   await page.locator("[data-nav=attention]").click();
   await expect(page.locator("#attention-shape")).toContainText("queries");
+  // An architecture outside the tested list: capture is offered, off by default.
   await openPath(page, fixture("gpt-neo"));
   await page.locator("[data-nav=playground]").click();
-  await expect(page.locator("#capture-attention")).toBeDisabled();
-  await expect(page.locator("#capture-attention")).not.toBeChecked();
-  await expect(page.locator("#capture")).toBeDisabled();
+  await expect(page.locator("#capture-untested")).toContainText(
+    "Capture is untested for gpt_neo.",
+  );
+  for (const id of ["#capture-attention", "#capture", "#capture-lens"]) {
+    await expect(page.locator(id)).toBeEnabled();
+    await expect(page.locator(id)).not.toBeChecked();
+  }
   await expect(page.locator("#run")).toBeEnabled();
   await page.locator("#prompt").fill("Hello world");
   await page.locator("#run").click();
   await expect(page.locator("#run-status")).toContainText("Complete");
   await expect(page.locator("#run-error")).toBeHidden();
+  await page.locator("#capture-attention").check();
+  await page.locator("#run").click();
+  await page.locator("[data-nav=attention]").click();
+  await expect(page.locator("#attention-shape")).toContainText("queries");
 });
 
 test("configures context and generates more than 256 output tokens", async ({

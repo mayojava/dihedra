@@ -6,8 +6,9 @@ from pathlib import Path
 
 from .profile import loaded_profile
 
-# These adapters describe observable transformer blocks. Other runtime-supported
-# architectures can still generate without opting into attention/activation capture.
+# Architectures whose capture is tested here against an independent forward pass, so it
+# is on by default. Any other text model Transformers loads can opt in: every capture is
+# checked at run time, and a run stops rather than save values that are wrong.
 HF_CAPTURE_FAMILIES = {
     "qwen2",
     "qwen3",
@@ -103,8 +104,15 @@ def describe(record):
                 reasons.append("This GGUF has no embedded tokenizer.")
             if metadata["tokenizer"] == "gpt2" and not metadata["has_token_merges"]:
                 reasons.append("This GGUF is missing its tokenizer merge table.")
-        attention = family in GGUF_CAPTURE_FAMILIES
+        attention = verified = family in GGUF_CAPTURE_FAMILIES
+        attention_reason = (
+            f"Native attention capture covers {', '.join(sorted(GGUF_CAPTURE_FAMILIES))} "
+            f"GGUF files so far, not '{family}'. Generation is independent of capture."
+        )
         activations = False
+        activations_reason = (
+            "Block activation capture reads Safetensors models, not GGUF."
+        )
         lens = False
         lens_reason = (
             "The logit lens reads Safetensors models. "
@@ -114,7 +122,8 @@ def describe(record):
     else:
         if Path(record["source"]).suffix == ".safetensors":
             reasons.append("Open the complete model folder to enable inference.")
-        if family not in causal_model_types():
+        loads = family in causal_model_types()
+        if not loads:
             reasons.append(
                 f"The installed Transformers runtime has no built-in text-generation model for '{family}'."
             )
@@ -142,12 +151,16 @@ def describe(record):
             reasons.append(
                 "Quantized Safetensors inference is not enabled. Use floating-point weights or a compatible GGUF."
             )
-        attention = family in HF_CAPTURE_FAMILIES and bool(
-            config.get("num_attention_heads")
+        verified = family in HF_CAPTURE_FAMILIES
+        unloadable = f"Capture needs a model the Transformers runtime can load, and it has none for '{family}'."
+        attention = loads and bool(config.get("num_attention_heads"))
+        attention_reason = (
+            f"'{family}' declares no attention heads to capture."
+            if loads
+            else unloadable
         )
-        activations = family in HF_CAPTURE_FAMILIES
-        lens = activations
-        lens_reason = f"The logit lens has no adapter for '{family}' yet."
+        activations = lens = loads
+        activations_reason = lens_reason = unloadable
         try:
             tokenizer_config = json.loads(
                 (directory / "tokenizer_config.json").read_text()
@@ -163,12 +176,10 @@ def describe(record):
         "attention": attention,
         "activations": activations,
         "lens": lens,
-        "attention_reason": ""
-        if attention
-        else f"Attention capture has no adapter for '{family}' yet. Generation is independent of capture.",
-        "activations_reason": ""
-        if activations
-        else "Block activation capture has no adapter for this model/runtime.",
+        # Tested for this architecture, so capture is on by default.
+        "verified": verified,
+        "attention_reason": "" if attention else attention_reason,
+        "activations_reason": "" if activations else activations_reason,
         "lens_reason": "" if lens else lens_reason,
     }
     record["profile"] = loaded_profile(record)

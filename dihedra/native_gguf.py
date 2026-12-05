@@ -157,6 +157,17 @@ def native_parameters(callback, device=None):
         api.llama_context_default_params = original_context
 
 
+def unloadable(exc, family):
+    """llama.cpp only reports that loading failed; say what that most often means."""
+    if "Failed to load model" not in str(exc):
+        return exc
+    return ValueError(
+        f"llama.cpp could not load this file. Its architecture ('{family}') or file "
+        "layout is most likely newer than the llama.cpp bundled with Dihedra "
+        "(llama-cpp-python 0.3.38). Its weights can still be explored."
+    )
+
+
 class NativeModel:
     def __init__(self, request):
         import llama_cpp
@@ -237,16 +248,20 @@ class NativeModel:
                     verbose=False,
                 )
 
+        family = config.get("model_type")
         try:
             self.model = load(pointer)
         except (ValueError, RuntimeError) as exc:
             if requested != "auto" or not pointer:
-                raise
+                raise unloadable(exc, family) from exc
             self.fallback_reason = (
                 f"Metal model/context loading failed: {exc}. Using CPU."
             )
             pointer = None
-            self.model = load(None)
+            try:
+                self.model = load(None)
+            except ValueError as failed:
+                raise unloadable(failed, family) from failed
         if self.capture:
             self.capture.max_context = self.model.n_ctx()
         self.device = "metal" if pointer else "cpu"

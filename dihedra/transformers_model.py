@@ -71,7 +71,9 @@ def activation_hook(index, capture):
 
     def hook(module, args, output):
         tensor = (
-            (output[0] if isinstance(output, tuple) else output)[0, -1].detach().float()
+            (output[0] if isinstance(output, (tuple, list)) else output)[0, -1]
+            .detach()
+            .float()
         )
 
         def number(value):

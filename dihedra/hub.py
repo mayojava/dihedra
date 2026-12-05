@@ -1,5 +1,7 @@
 """Hub discovery and durable, revision-pinned model downloads.
 
+Any checkpoint whose files can be identified can be downloaded and explored. What the
+installed runtimes cannot generate with is reported as a note, never as a refusal.
 Only data files used by the local loaders are selected. No repository code is run.
 Downloads go directly to app storage (not a second full Hugging Face weight cache).
 """
@@ -14,6 +16,7 @@ import shutil
 import threading
 import time
 import uuid
+from importlib.metadata import version
 from itertools import islice
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
@@ -30,7 +33,8 @@ from urllib3.exceptions import HTTPError as TransportError
 
 from . import hardware
 from .catalog import ModelError
-from .models import HF_CAPTURE_FAMILIES, causal_model_types
+from .gguf_reader import SPLIT_NAME
+from .models import GGUF_CAPTURE_FAMILIES, HF_CAPTURE_FAMILIES, causal_model_types
 from .profile import MAX_TEMPLATE, build_profile, compact_config, default_template
 
 ACTIVE = {"queued", "downloading", "verifying", "indexing", "cancelling"}
@@ -65,7 +69,12 @@ STALL_BYTES = 64 * 1024
 # Pauses between resume attempts that add no bytes. The budget resets whenever bytes arrive,
 # so a download keeps going over a poor connection and only fails when it stays down.
 RETRY_WAITS = (2, 5, 15, 30, 60)
-SPLIT_GGUF = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.I)
+# GGUF files that belong to a checkpoint without being a language model themselves.
+ACCESSORIES = (
+    (re.compile(r"mmproj|projector", re.I), "vision projector"),
+    (re.compile(r"imatrix", re.I), "importance matrix"),
+    (re.compile(r"^mtp[-_.]", re.I), "multi-token prediction head"),
+)
 
 
 UNREACHABLE = "Could not reach Hugging Face or its download server. Check your connection and retry."
@@ -155,6 +164,12 @@ def file_record(sibling):
             "The Hub has not provided file checksums. Try this repository again later."
         )
     return {"name": name, "size": sibling.size, "digest": digest}
+
+
+def accessory(name):
+    """What a GGUF file is when it is not a language model on its own."""
+    base = PurePosixPath(name).name
+    return next((kind for pattern, kind in ACCESSORIES if pattern.search(base)), None)
 
 
 def converts(info):
@@ -290,6 +305,24 @@ class HubProvider:
         path = hf_hub_download(repo, name, revision=revision, cache_dir=self.cache)
         return Path(path).read_text()
 
+    def weight_files(self, repo, revision, files):
+        """The Safetensors files of a checkpoint, from its shard index if it has one."""
+        if "model.safetensors.index.json" not in files:
+            return {"model.safetensors"}
+        index = self.metadata_json(
+            repo, revision, files, "model.safetensors.index.json", 128 * 1024**2
+        )
+        shards = set(index.get("weight_map", {}).values())
+        if not shards or len(shards) > 1024:
+            raise HubError("Missing or unsupported Safetensors shard index.")
+        for shard in shards:
+            safe_file(shard)
+            if shard not in files or not shard.endswith(".safetensors") or "/" in shard:
+                raise HubError(
+                    "The shard index references a missing or unsupported weight file."
+                )
+        return {"model.safetensors.index.json", *shards}
+
     def details(self, repo, revision=None):
         repo_name(repo)
         if revision is not None and not REVISION.fullmatch(revision):
@@ -382,34 +415,53 @@ class HubProvider:
                     ],
                 )
 
-            variants = []
+            variants, accessories = [], []
+            declared = (getattr(info, "gguf", None) or {}).get("architecture")
+            declared = declared if isinstance(declared, str) else None
+            checkpoints = {}
             for name in sorted(files):
                 if not name.lower().endswith(".gguf"):
                     continue
-                reasons = []
-                if SPLIT_GGUF.search(name):
-                    reasons.append(
-                        "Split GGUF checkpoints are not supported. Choose a single-file quantization."
+                kind = accessory(name)
+                if kind:
+                    accessories.append(
+                        {
+                            "name": name,
+                            "size": file_record(files[name])["size"],
+                            "kind": kind,
+                        }
                     )
-                if any(part in name.lower() for part in ("mmproj", "projector")):
-                    reasons.append(
-                        "A projection file is not a standalone language model."
-                    )
-                if info.pipeline_tag and info.pipeline_tag != "text-generation":
-                    reasons.append("Dihedra currently runs text-generation models.")
-                item = file_record(files[name])
-                size = item["size"]
+                    continue
+                # The parts of a split checkpoint are one choice, downloaded together.
+                split = SPLIT_NAME.fullmatch(name)
+                key = (split["stem"], int(split["count"])) if split else (name, 0)
+                checkpoints.setdefault(key, []).append(name)
+            for (stem, count), names in checkpoints.items():
+                problems = (
+                    [
+                        f"The repository lists {len(names)} of this checkpoint's {count} parts."
+                    ]
+                    if count and len(names) != count
+                    else []
+                )
+                items = [file_record(files[name]) for name in names]
+                size = sum(item["size"] for item in items)
                 variants.append(
                     {
-                        "id": name,
-                        "label": name,
+                        "id": names[0],
+                        "label": f"{stem} · {count} parts" if count else names[0],
                         "format": "gguf",
                         "size": size,
-                        "files": [item],
-                        "compatible": not reasons,
-                        "reasons": reasons,
-                        "family": None,
-                        "attention": None,
+                        "files": items,
+                        "downloadable": not problems,
+                        "problems": problems,
+                        # llama.cpp decides when it loads the file.
+                        "can_generate": None,
+                        "notes": [],
+                        "family": declared,
+                        "attention": declared in GGUF_CAPTURE_FAMILIES
+                        if declared
+                        else None,
                         "check": "runtime",
                         "profile": preview_profile("gguf"),
                         "needs": hardware.needs(
@@ -421,73 +473,42 @@ class HubProvider:
                     }
                 )
             if "model.safetensors" in files or "model.safetensors.index.json" in files:
-                names = {"config.json"}
-                reasons = []
-                family = None
+                names = {
+                    name
+                    for name in files
+                    if name in ASSETS
+                    or ("/" not in name and name.endswith(".tiktoken"))
+                    or (name.startswith("chat_templates/") and name.endswith(".jinja"))
+                }
+                problems, notes = [], []
                 try:
-                    if "config.json" not in files:
-                        raise HubError("config.json is missing.")
-                    if config_error:
-                        raise config_error
-                    family = config.get("model_type")
-                    if family not in causal_model_types():
-                        reasons.append(
-                            f"No built-in Transformers text loader for '{family}'. Custom model code is not executed."
-                        )
-                    if config.get("quantization_config"):
-                        reasons.append(
-                            "Quantized Safetensors inference is not enabled. Choose GGUF or floating-point weights."
-                        )
-                    if info.pipeline_tag and info.pipeline_tag != "text-generation":
-                        reasons.append(
-                            "This repository is not a text-generation model."
-                        )
-                    if "model.safetensors.index.json" in files:
-                        names.add("model.safetensors.index.json")
-                        index = self.metadata_json(
-                            repo,
-                            info.sha,
-                            files,
-                            "model.safetensors.index.json",
-                            128 * 1024**2,
-                        )
-                        shards = set(index.get("weight_map", {}).values())
-                        if not shards or len(shards) > 1024:
-                            raise HubError(
-                                "Missing or unsupported Safetensors shard index."
-                            )
-                        for shard in shards:
-                            safe_file(shard)
-                            if (
-                                shard not in files
-                                or not shard.endswith(".safetensors")
-                                or "/" in shard
-                            ):
-                                raise HubError(
-                                    "The shard index references a missing or unsupported weight file."
-                                )
-                        names.update(shards)
-                    else:
-                        names.add("model.safetensors")
-                    names.update(
-                        name
-                        for name in files
-                        if name in ASSETS
-                        or ("/" not in name and name.endswith(".tiktoken"))
-                    )
-                    names.update(
-                        name
-                        for name in files
-                        if name.startswith("chat_templates/")
-                        and name.endswith(".jinja")
-                    )
-                    if not (
-                        TOKENIZERS & names
-                        or any(n.endswith(".tiktoken") for n in names)
-                    ):
-                        reasons.append("Local tokenizer assets are missing.")
+                    names |= self.weight_files(repo, info.sha, files)
                 except Exception as exc:
-                    reasons.append(hub_error(exc))
+                    problems.append(hub_error(exc))
+                family = config.get("model_type")
+                loads = family in causal_model_types()
+                if "config.json" not in files:
+                    notes.append(
+                        "config.json is missing, so the architecture is unknown."
+                    )
+                elif config_error:
+                    notes.append(
+                        f"config.json could not be read: {hub_error(config_error)}"
+                    )
+                elif not loads:
+                    notes.append(
+                        f"Transformers {version('transformers')} has no text-generation "
+                        f"loader for '{family}'. Custom model code is not executed."
+                    )
+                if config.get("quantization_config"):
+                    notes.append(
+                        "These weights are quantized, which the Transformers loader here "
+                        "does not read. Floating-point weights or a GGUF build can generate."
+                    )
+                if not (
+                    TOKENIZERS & names or any(n.endswith(".tiktoken") for n in names)
+                ):
+                    notes.append("No tokenizer files were found that Dihedra can load.")
                 selected = [
                     file_record(files[name]) for name in sorted(names) if name in files
                 ]
@@ -495,9 +516,9 @@ class HubProvider:
                 weights = sum(
                     f["size"] for f in selected if f["name"].endswith(".safetensors")
                 )
-                loaded = (
-                    stored_parameters(info, config, weights) if converts(info) else None
-                )
+                # Transformers loads these as float32 (float16 on NVIDIA); anything it
+                # cannot load is sized as stored.
+                loaded = stored_parameters(info, config, weights) if loads else None
                 variants.insert(
                     0,
                     {
@@ -506,8 +527,10 @@ class HubProvider:
                         "format": "safetensors",
                         "size": size,
                         "files": selected,
-                        "compatible": not reasons,
-                        "reasons": reasons,
+                        "downloadable": not problems,
+                        "problems": problems,
+                        "can_generate": not problems and not notes,
+                        "notes": notes,
                         "family": family,
                         "attention": family in HF_CAPTURE_FAMILIES,
                         "check": "config",
@@ -523,11 +546,44 @@ class HubProvider:
                         ),
                     },
                 )
+            # Any other Safetensors file can still be downloaded and explored by itself.
+            covered = {item["name"] for v in variants for item in v["files"]}
+            for name in sorted(files):
+                if not name.endswith(".safetensors") or name in covered:
+                    continue
+                item = file_record(files[name])
+                variants.append(
+                    {
+                        "id": name,
+                        "label": f"{name} · weights only",
+                        "format": "safetensors",
+                        "size": item["size"],
+                        "files": [item],
+                        "downloadable": True,
+                        "problems": [],
+                        "can_generate": False,
+                        "notes": [
+                            "A weights file on its own has no model configuration or "
+                            "tokenizer to generate text with."
+                        ],
+                        "family": None,
+                        "attention": False,
+                        "check": "config",
+                        "profile": preview_profile("safetensors"),
+                        "needs": hardware.needs(
+                            item["size"], download_bytes=item["size"], basis="files"
+                        ),
+                        "fit": hardware.fit(
+                            machine, item["size"], download_bytes=item["size"]
+                        ),
+                    }
+                )
             return {
                 **card_summary(info, machine),
                 "machine": machine,
                 "revision": info.sha,
                 "variants": variants,
+                "accessories": accessories,
                 "url": f"https://huggingface.co/{repo}",
                 "provenance": provenance,
                 "profile": preview_profile(
@@ -714,8 +770,10 @@ class HubDownloads:
         # Resolve/check before creating a job; never accept filenames/URLs from the client.
         details = self.provider.details(repo, revision)
         variant = next((v for v in details["variants"] if v["id"] == variant_id), None)
-        if not variant or not variant["compatible"]:
-            raise HubError("Choose a compatible variant from the model details.")
+        if not variant:
+            raise HubError("Choose a checkpoint from the model details.")
+        if not variant["downloadable"]:
+            raise HubError(" ".join(variant["problems"]))
         with self.lock:
             self._ensure_idle()
             for old in self.jobs.values():
@@ -888,7 +946,12 @@ class HubDownloads:
             if cancelled.is_set():
                 raise DownloadCancelled()
             self._update(job, status="indexing", current_file=None)
-            source = folder / job["variant_id"] if job["format"] == "gguf" else folder
+            # The complete checkpoint opens as its folder; anything else is one file.
+            source = (
+                folder
+                if job["variant_id"] == "safetensors"
+                else folder / job["variant_id"]
+            )
             model = self.catalog.register(str(source), provenance=job.get("provenance"))
             self._update(
                 job, status="completed", model_id=model["id"], path=str(source)

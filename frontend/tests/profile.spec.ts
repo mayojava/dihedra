@@ -100,8 +100,10 @@ test("Hub preview profiles follow the selected checkpoint and expose evidence", 
   };
   const variant = {
     size: 100000,
-    compatible: true,
-    reasons: [],
+    downloadable: true,
+    problems: [],
+    can_generate: null,
+    notes: [],
     family: null,
     attention: null,
     check: "runtime",

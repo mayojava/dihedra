@@ -41,12 +41,14 @@ class LensCapture:
     """Keeps each block's last-position output during a forward pass and reads it back."""
 
     def __init__(self, model, blocks):
-        self.norm = final_norm(model)
+        # A model with no final normalization is read through its head alone. If a
+        # normalization exists under a name not known here, the check in read() fails.
+        self.norm = final_norm(model) or torch.nn.Identity()
         self.head = model.get_output_embeddings()
-        if self.norm is None or self.head is None or not len(blocks):
+        if self.head is None or not len(blocks):
             raise ValueError(
-                "The logit lens could not find this model's final normalization and "
-                "output head. Turn off Capture logit lens."
+                "The logit lens could not find this model's blocks and output head. "
+                "Turn off Capture logit lens."
             )
         # Gemma 2 squashes its logits before the softmax.
         self.softcap = getattr(model.config, "final_logit_softcapping", None)
@@ -60,7 +62,7 @@ class LensCapture:
 
     def keep(self, index):
         def hook(module, args, output):
-            hidden = output[0] if isinstance(output, tuple) else output
+            hidden = output[0] if isinstance(output, (tuple, list)) else output
             self.states[index] = hidden[0, -1].detach()
 
         return hook

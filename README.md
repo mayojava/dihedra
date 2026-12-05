@@ -56,14 +56,14 @@ On macOS, you can also double-click `Run Dihedra.command` or `Stop Dihedra.comma
 
 Click **Browse models** to search Hugging Face, or **Open model** to use existing files on your computer.
 
-1. In **Browse models**, search by model name or an exact `owner/model` ID. Every kind of model is listed, including ones Dihedra cannot run; narrow by format or task, and sort by download count or recent updates.
-2. Select a result and choose a checkpoint/quantization. The browser shows its download size, the memory it needs, whether it fits this machine, license (when supplied), compatibility checks, and attention adapter availability. GGUF runtime compatibility is checked on the first inference run.
+1. In **Browse models**, search by model name or an exact `owner/model` ID. Every kind of model is listed; narrow by format or task, and sort by download count or recent updates.
+2. Select a result and choose a checkpoint/quantization. The browser shows its download size, the memory it needs, whether it fits this machine, license (when supplied), and what the installed runtimes can do with it. A GGUF checkpoint split into parts is one choice, downloaded together. llama.cpp checks a GGUF file when it first loads it.
 3. Click **Download & open**. Follow byte/file progress and cancel if needed. A dropped or stalled connection resumes by itself; if the connection stays down the download stops, and you can resume the partial file later, including after a server restart. Completed downloads appear in your local library; **Open model** in the download shelf reopens them.
 4. Use **Explore**, **Query**, or **Playground** with the downloaded model. A download continues if you close the dialog. Dihedra keeps an active inference run selected until you stop it.
 
-The machine badge is worked out on the computer Dihedra is running on, from its memory, its Apple or NVIDIA GPU, and the free space in the data directory. Memory figures are estimates: the size of the weights plus 15% and 0.5 GiB. Safetensors checkpoints that Dihedra can run are sized as 32-bit floats, or 16-bit on an NVIDIA GPU, because that is how it loads them; GGUF files and models it cannot run are sized as stored. Search results are sized from the Hub's parameter counts, and GGUF repositories as a typical 4-bit file, until you select a checkpoint. A checkpoint **fits** when it needs up to 70% of the machine's memory and is a **tight** fit up to 90%. The badge is about hardware only: a model can fit this machine and still be one Dihedra does not run, which the compatibility check reports separately.
+The machine badge is worked out on the computer Dihedra is running on, from its memory, its Apple or NVIDIA GPU, and the free space in the data directory. Memory figures are estimates: the size of the weights plus 15% and 0.5 GiB. Safetensors checkpoints that Dihedra can run are sized as 32-bit floats, or 16-bit on an NVIDIA GPU, because that is how it loads them; GGUF files, and weights Transformers has no loader for, are sized as stored. Search results are sized from the Hub's parameter counts, and GGUF repositories as a typical 4-bit file, until you select a checkpoint. A checkpoint **fits** when it needs up to 70% of the machine's memory and is a **tight** fit up to 90%. The machine is the only thing that limits a download. Any GGUF or Safetensors file in a repository can be downloaded and its tensors explored, whatever kind of model it belongs to. Where the installed runtime cannot generate text with a checkpoint, the browser says why in a note beside the badge instead of refusing it: for example, an architecture newer than the pinned Transformers, or weights with no model configuration. Vision projectors, importance matrices, and other GGUF files that are not language models on their own are listed separately. The one thing that stops a download is a checkpoint whose files cannot be identified, such as a shard index pointing at files the repository does not have.
 
-Downloads are pinned to the inspected Hub commit and verified against Hub file checksums before indexing. A GGUF download selects one file; Safetensors downloads include the checkpoint's shard index/weights, configuration, and tokenizer assets. Repository Python code and pickle weights are not downloaded or executed. One browser download runs at a time.
+Downloads are pinned to the inspected Hub commit and verified against Hub file checksums before indexing. A GGUF download fetches one checkpoint, with every part of a split one; Safetensors downloads include the checkpoint's shard index/weights, configuration, and tokenizer assets, or a single weights file when that is what you chose. Repository Python code and pickle weights are not downloaded or executed. One browser download runs at a time.
 
 For gated/private models, first obtain access and accept any terms on the Hugging Face model page. Authenticate on the computer running Dihedra with `.venv/bin/hf auth login`, or restart the server with `HF_TOKEN` in its environment. Credentials stay on the backend; the browser has no token field. Resume after access is granted. Public models normally need no login.
 
@@ -87,9 +87,9 @@ Reasoning labels use explicit metadata declarations and statically parsed chat-t
 
 GGUF previews use available repository declarations until the file is downloaded; loaded GGUF profiles read selected embedded header fields. Hub source metadata and the inspected revision are retained with new downloads for offline attribution. Older library entries gain profiles from their local metadata without a catalog migration. Classification and actual runtime/capture availability remain separate.
 
-To capture attention on a model with a supported capture adapter:
+To capture attention:
 
-1. Open a supported model and switch to **Playground**.
+1. Open a model and switch to **Playground**.
 2. Select a device, enter a short prompt, and enable **Capture attention**. Set **Attention token limit** and **Attention memory (MiB)** for the run. The token budget includes the prompt, chat template, and requested output.
 3. Generate, then switch to **Attention**.
 4. Choose a query token, layer, and head. Select a matrix cell or key token to inspect its probability.
@@ -97,7 +97,7 @@ To capture attention on a model with a supported capture adapter:
 
 The maps come from the same forward pass that generates the output. GGUF capture reads llama.cpp's post-softmax attention tensors and keeps Metal offload enabled; Safetensors capture uses Transformers' eager attention implementation. Heads are captured individually without averaging. Attention probabilities describe token routing; causal explanations require additional analysis.
 
-To watch a prediction form on a Safetensors model with a capture adapter:
+To watch a prediction form on a Safetensors model:
 
 1. In **Playground**, leave **Capture logit lens** on and generate.
 2. Switch to **Lens**. Rows are transformer blocks, columns are output tokens, and each cell shows the token that block would predict. Color shows how much probability the block gives the token that was actually produced.
@@ -145,8 +145,9 @@ The main code lives in `frontend/src/`, `dihedra/app.py` (app factory and local-
 
 Explicit **Apple Metal** selection reports an error if Metal is unavailable. Actual device information is shown in the UI and saved with the run. Safetensors execution uses float32 on CPU/MPS and float16 on CUDA.
 
-- Native GGUF attention adapters currently cover Qwen2/Qwen3 and Llama. Transformers capture adapters cover several standard transformer families, including Llama, GPT-2, Gemma, Mistral, and Phi. Other runtime-compatible models can generate without capture. Adapter output is validated at runtime.
-- The logit lens reads Safetensors models in the same families as the Transformers capture adapters. GGUF block outputs are not captured yet. Each token takes one extra pass through the output layer per block, which is most noticeable on small models with large vocabularies; turn **Capture logit lens** off for faster generation.
+- What Dihedra can generate with is set by its two pinned runtimes, not by rules of its own: Transformers 4.57.6 for Safetensors and the llama.cpp bundled with `llama-cpp-python==0.3.38` for GGUF. An architecture newer than those opens for exploring its weights and reports the runtime's reason when asked to generate. Repository Python code is never executed, so models that need custom code do not generate either.
+- Capture is on by default for the architectures it is tested on: Qwen2/Qwen3 and Llama for GGUF attention, and seventeen Transformers families including Llama, GPT-2, Gemma, Mistral, and Phi for Safetensors attention, block activations, and the logit lens. Any other Safetensors text model Transformers loads can opt in from the Playground. Every capture is checked at run time, so an architecture it does not fit stops the run with an explanation instead of saving wrong values.
+- The logit lens and block activations read Safetensors models. GGUF block outputs are not captured yet, and GGUF attention capture is limited to the tested architectures. Each token takes one extra pass through the output layer per block, which is most noticeable on small models with large vocabularies; turn **Capture logit lens** off for faster generation.
 - Current inputs and generation are text-only; vision, audio, diffusion, and embedding workflows need their own task adapters.
 - One inference run executes at a time.
 - Set **Context window** and **Max new tokens** per run in the Playground. Their defaults are **4,096** and **64** respectively; both are configurable. Prompt and output must fit within the requested window and the model's declared context limit.
@@ -155,7 +156,7 @@ Explicit **Apple Metal** selection reports an error if Metal is unavailable. Act
 - Tensor scans are capped at **20 million elements**; larger tensors remain accessible through bounded tiles.
 - Quantized GGUF values are decoded stored weights. Stored element counts may differ from nominal parameter counts, particularly when an output head is stored separately.
 - Checkpoint comparison requires matching tensor names, shapes, and axes. Automatic alignment across formats is not implemented.
-- Split GGUF files and big-endian GGUF are not supported. The GGUF adapter requires the pinned `llama-cpp-python==0.3.38` ABI.
+- Big-endian GGUF is not supported. The GGUF adapter requires the pinned `llama-cpp-python==0.3.38` ABI, and runs on CPU or Apple Metal; it does not use NVIDIA GPUs yet. A split GGUF checkpoint opens from any of its parts when all of them sit in the same folder.
 
 ## Configuration and local data
 

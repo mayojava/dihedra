@@ -204,7 +204,7 @@ def test_hub_previews_and_profile_errors_do_not_block_browsing(tmp_path, tiny_qw
         if v["format"] == "gguf"
     )
     assert variant["profile"]["architecture"]["basis"] == "unknown"
-    assert variant["compatible"]
+    assert variant["downloadable"]
 
 
 def test_profiles_are_exposed_for_loaded_models_and_hub_api(tmp_path, tiny_qwen):

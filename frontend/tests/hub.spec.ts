@@ -18,8 +18,10 @@ const variants = [
     label: "model-Q4_K_M.gguf",
     format: "gguf",
     size: 491400032,
-    compatible: true,
-    reasons: [],
+    downloadable: true,
+    problems: [],
+    can_generate: null,
+    notes: [],
     family: null,
     attention: null,
     check: "runtime",
@@ -29,19 +31,23 @@ const variants = [
     label: "model-Q8_0.gguf",
     format: "gguf",
     size: 912345678,
-    compatible: true,
-    reasons: [],
+    downloadable: true,
+    problems: [],
+    can_generate: null,
+    notes: [],
     family: null,
     attention: null,
     check: "runtime",
   },
   {
-    id: "model-00001-of-00002.gguf",
-    label: "model-00001-of-00002.gguf",
+    id: "model-00001-of-00003.gguf",
+    label: "model · 3 parts",
     format: "gguf",
     size: 2000000000,
-    compatible: false,
-    reasons: ["Split GGUF checkpoints are not supported."],
+    downloadable: false,
+    problems: ["The repository lists 2 of this checkpoint's 3 parts."],
+    can_generate: null,
+    notes: [],
     family: null,
     attention: null,
     check: "runtime",
@@ -52,6 +58,9 @@ const detail = {
   revision: sha,
   url: "https://huggingface.co/example/Local-Test-Model-GGUF",
   variants,
+  accessories: [
+    { name: "mmproj-F16.gguf", size: 899283200, kind: "vision projector" },
+  ],
 };
 const job = {
   id: "browser-test-job",
@@ -124,13 +133,21 @@ test("searches Hub, selects quantization, downloads and opens real local tensors
   await expect(
     page.getByText("Attention capture: checked after download"),
   ).toBeVisible();
+  await expect(page.locator("#hub-generation")).toHaveText(
+    "GGUF · llama.cpp checks it when it loads",
+  );
+  await expect(page.locator("#hub-accessories")).toContainText(
+    "mmproj-F16.gguf (vision projector, 857.62 MiB)",
+  );
+  // Only a checkpoint whose files cannot be identified is off the table.
   await page.locator("#hub-variant").selectOption(variants[2].id);
   await expect(page.locator("#hub-download")).toBeDisabled();
-  await expect(
-    page.getByText("Split GGUF checkpoints are not supported.", {
-      exact: false,
-    }),
-  ).toBeVisible();
+  await expect(page.locator("#hub-generation")).toHaveText(
+    "Files could not be identified",
+  );
+  await expect(page.locator("#hub-generation-note")).toHaveText(
+    "The repository lists 2 of this checkpoint's 3 parts.",
+  );
   await page.locator("#hub-variant").selectOption(variants[0].id);
   await page.locator("#hub-download").click();
   await expect(
@@ -313,8 +330,12 @@ test("shows every kind of model with what it needs and how it fits this machine"
                   label: "Complete Safetensors checkpoint",
                   format: "safetensors",
                   size,
-                  compatible: false,
-                  reasons: ["This repository is not a text-generation model."],
+                  downloadable: true,
+                  problems: [],
+                  can_generate: false,
+                  notes: [
+                    "Transformers 4.57.6 has no text-generation loader for 'qwen4_moe'. Custom model code is not executed.",
+                  ],
                   family: "qwen4_moe",
                   attention: false,
                   check: "config",
@@ -329,8 +350,10 @@ test("shows every kind of model with what it needs and how it fits this machine"
                     label: "Complete Safetensors checkpoint",
                     format: "safetensors",
                     size: 22e9,
-                    compatible: true,
-                    reasons: [],
+                    downloadable: true,
+                    problems: [],
+                    can_generate: true,
+                    notes: [],
                     family: "llama",
                     attention: true,
                     check: "config",
@@ -374,7 +397,8 @@ test("shows every kind of model with what it needs and how it fits this machine"
   await expect(picture).toContainText("Text to image");
   await expect(picture.locator(".la-fit")).toHaveCount(0);
 
-  // A model Dihedra cannot run is still shown, sized, and marked for this machine.
+  // A model the installed runtime cannot generate with is still sized for this
+  // machine, and nothing but the machine stands between it and a download.
   await vision.click();
   const needs = page.locator("#hub-needs");
   await expect(needs.locator("strong")).toHaveText("≈ 122 GB");
@@ -388,8 +412,14 @@ test("shows every kind of model with what it needs and how it fits this machine"
   await expect(needs).toContainText(
     "Running it here takes about 122 GB. This machine has 64 GB of memory.",
   );
-  await expect(page.getByText("Unavailable for inference")).toBeVisible();
-  await expect(page.locator("#hub-download")).toBeDisabled();
+  await expect(page.locator("#hub-generation")).toHaveText(
+    "Opens for exploring its weights",
+  );
+  await expect(page.locator("#hub-generation-note")).toContainText(
+    "You can download it and inspect every tensor. Generation is not available: Transformers 4.57.6 has no text-generation loader for 'qwen4_moe'.",
+  );
+  await expect(page.getByText("Attention capture:")).toHaveCount(0);
+  await expect(page.locator("#hub-download")).toBeEnabled();
 
   await page.getByRole("button", { name: /Medium-Chat/ }).click();
   await expect(needs.locator(".la-fit")).toHaveText("Tight on this machine");
@@ -402,10 +432,18 @@ test("shows every kind of model with what it needs and how it fits this machine"
     "Running it here takes about 48 GB. This machine has 64 GB of memory. Close other apps before running it.",
   );
   await expect(page.locator("#hub-download")).toBeEnabled();
+  await expect(page.locator("#hub-generation")).toHaveText(
+    "Generates with the installed runtime",
+  );
+  await expect(
+    page.getByText("Attention capture: tested for this architecture"),
+  ).toBeVisible();
 
-  // A repository with no downloadable checkpoint still explains itself.
+  // A repository in a format Dihedra cannot read says so.
   await picture.click();
-  await expect(page.getByText("Dihedra can show this model")).toBeVisible();
+  await expect(
+    page.getByText("This repository has no GGUF or Safetensors files"),
+  ).toBeVisible();
 
   await page.getByLabel("Hub task").selectOption("image-text-to-text");
   await expect

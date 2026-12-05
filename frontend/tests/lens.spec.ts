@@ -90,17 +90,26 @@ test("reads every block's guess for each token and links to attention and weight
   expect(errors).toEqual([]);
 });
 
-test("explains why a model without an adapter has no lens", async ({
+test("offers the lens on an untested architecture, off until asked for", async ({
   page,
 }) => {
   await page.goto("/");
   await openPath(page, fixture("gpt-neo"));
   await page.locator("[data-nav=playground]").click();
-  await expect(page.locator("#capture-lens")).toBeDisabled();
+  await expect(page.locator("#capture-untested")).toBeVisible();
+  await expect(page.locator("#capture-lens")).toBeEnabled();
   await expect(page.locator("#capture-lens")).not.toBeChecked();
-  await expect(page.locator("#lens-note")).toContainText("no adapter");
   await generate(page);
   await expect(page.locator("#run-error")).toBeHidden();
   await page.locator("[data-nav=lens]").click();
-  await expect(page.locator("#lens-status")).toContainText("no adapter");
+  await expect(page.locator("#lens-status")).toContainText(
+    "generated without the logit lens",
+  );
+  // Opting in works here, because the reading reproduces this model's output.
+  await page.locator("#lens-start").click();
+  await page.locator("#capture-lens").check();
+  await generate(page);
+  await page.locator("[data-nav=lens]").click();
+  await expect(page.locator("#lens-status")).toContainText("2 blocks");
+  await expect(page.locator("#lens-grid .la-lens-cell").first()).toBeVisible();
 });
