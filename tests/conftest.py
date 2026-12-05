@@ -27,10 +27,8 @@ def weights(tmp_path):
 
 @pytest.fixture
 def tiny_qwen(tmp_path):
-    from tokenizers import Tokenizer
-    from tokenizers.models import WordLevel
-    from tokenizers.pre_tokenizers import Whitespace
-    from transformers import PreTrainedTokenizerFast, Qwen2Config, Qwen2ForCausalLM
+    from tokenizers import AddedToken
+    from transformers import Qwen2Config, Qwen2ForCausalLM, Qwen2Tokenizer
 
     folder = tmp_path / "tiny-qwen"
     folder.mkdir()
@@ -69,14 +67,22 @@ def tiny_qwen(tmp_path):
         "two": 14,
         "three": 15,
     }
-    raw = Tokenizer(WordLevel(vocabulary, unk_token="[UNK]"))
-    raw.pre_tokenizer = Whitespace()
-    tokenizer = PreTrainedTokenizerFast(
-        tokenizer_object=raw,
+    # Transformers builds a Qwen2 tokenizer as byte-level BPE whatever tokenizer.json
+    # holds, so the words are added tokens: each one stays a single token.
+    tokenizer = Qwen2Tokenizer(
+        vocab=vocabulary,
+        merges=[],
         pad_token="[PAD]",
         bos_token="[BOS]",
         eos_token="[EOS]",
         unk_token="[UNK]",
+    )
+    tokenizer.add_tokens(
+        [
+            AddedToken(word, lstrip=True, normalized=False)
+            for word, index in vocabulary.items()
+            if index > 3
+        ]
     )
     tokenizer.chat_template = (
         "{% for message in messages %}{{ message['content'] }}{% endfor %}"
@@ -104,7 +110,7 @@ def write_gguf(path, model, architecture="qwen2", split_max_tensors=0):
     writer.add_head_count(config.num_attention_heads)
     writer.add_head_count_kv(config.num_key_value_heads)
     writer.add_rope_dimension_count(config.hidden_size // config.num_attention_heads)
-    writer.add_rope_freq_base(config.rope_theta)
+    writer.add_rope_freq_base(config.rope_parameters["rope_theta"])
     writer.add_layer_norm_rms_eps(config.rms_norm_eps)
     writer.add_file_type(gguf.LlamaFileType.MOSTLY_Q4_0)
     writer.add_tokenizer_model("gpt2")

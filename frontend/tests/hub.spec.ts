@@ -334,9 +334,9 @@ test("shows every kind of model with what it needs and how it fits this machine"
                   problems: [],
                   can_generate: false,
                   notes: [
-                    "Transformers 4.57.6 has no text-generation loader for 'qwen4_moe'. Custom model code is not executed.",
+                    "Transformers 5.26.0 has no text-generation loader for 'next_arch'. Custom model code is not executed.",
                   ],
-                  family: "qwen4_moe",
+                  family: "next_arch",
                   attention: false,
                   check: "config",
                   needs: { ...sized(size, 192, "files"), download_bytes: size },
@@ -416,7 +416,7 @@ test("shows every kind of model with what it needs and how it fits this machine"
     "Opens for exploring its weights",
   );
   await expect(page.locator("#hub-generation-note")).toContainText(
-    "You can download it and inspect every tensor. Generation is not available: Transformers 4.57.6 has no text-generation loader for 'qwen4_moe'.",
+    "You can download it and inspect every tensor. Generation is not available: Transformers 5.26.0 has no text-generation loader for 'next_arch'.",
   );
   await expect(page.getByText("Attention capture:")).toHaveCount(0);
   await expect(page.locator("#hub-download")).toBeEnabled();

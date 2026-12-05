@@ -21,15 +21,20 @@ from itertools import islice
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
-import requests
+import httpx2
 from huggingface_hub import HfApi, hf_hub_download, hf_hub_url
 from huggingface_hub.errors import (
     GatedRepoError,
     HfHubHTTPError,
+    LocalEntryNotFoundError,
     RepositoryNotFoundError,
 )
-from huggingface_hub.utils import build_hf_headers, get_session, validate_repo_id
-from urllib3.exceptions import HTTPError as TransportError
+from huggingface_hub.utils import (
+    build_hf_headers,
+    get_session,
+    hf_raise_for_status,
+    validate_repo_id,
+)
 
 from . import hardware
 from .catalog import ModelError
@@ -62,7 +67,9 @@ TOKENIZERS = {
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 HTTP_LARGE_FILE_BYTES = 48 * 1024**3
 HTTP_RANGE_BYTES = 64 * 1024**2
-READ_BYTES = 256 * 1024
+# Seconds allowed to connect to the download server, then for each read from it.
+CONNECT_SECONDS = 15
+READ_SECONDS = 20
 # A connection delivering less than STALL_BYTES per STALL_SECONDS is dropped and resumed.
 STALL_SECONDS = 60
 STALL_BYTES = 64 * 1024
@@ -99,7 +106,7 @@ def transient(exc):
     if isinstance(exc, HfHubHTTPError):
         code = exc.response.status_code if exc.response is not None else None
         return code is None or code >= 500 or code in (408, 429)
-    return isinstance(exc, requests.RequestException)
+    return isinstance(exc, httpx2.RequestError)
 
 
 def hub_error(exc):
@@ -118,7 +125,9 @@ def hub_error(exc):
             return "Hugging Face access denied. Accept the model's terms and use `hf auth login` or HF_TOKEN, then retry."
         if code == 429:
             return "Hugging Face rate limit reached. Wait a little, then retry."
-    if isinstance(exc, requests.RequestException):
+    # Checked before OSError: the Hub's own errors are both, and a file the Hub
+    # could not be asked for is reported as a missing local file.
+    if isinstance(exc, (httpx2.HTTPError, LocalEntryNotFoundError)):
         return UNREACHABLE
     if isinstance(exc, OSError):
         return "Could not write model files. Check free disk space and data-directory permissions, then retry."
@@ -257,8 +266,7 @@ class HubProvider:
                 "search": query or None,
                 "pipeline_tag": None if task == "all" else task,
                 "filter": None if format == "all" else format,
-                "sort": sort,
-                "direction": -1,
+                "sort": "last_modified" if sort == "lastModified" else sort,
                 "limit": offset + limit + 1,
             }
             results = self.api.list_models(**matching, full=True, cardData=True)
@@ -627,14 +635,12 @@ class HubProvider:
                     raise DownloadCancelled()
                 end = min(total, offset + range_size) - 1
                 request_headers = {**headers, "Range": f"bytes={offset}-{end}"}
-                with get_session().get(
+                with get_session().stream(
+                    "GET",
                     metadata.location,
                     headers=request_headers,
-                    stream=True,
-                    timeout=(15, 20),
+                    timeout=httpx2.Timeout(READ_SECONDS, connect=CONNECT_SECONDS),
                 ) as response:
-                    from huggingface_hub.utils import hf_raise_for_status
-
                     hf_raise_for_status(response)
                     if response.status_code == 206:
                         match = re.fullmatch(
@@ -660,17 +666,11 @@ class HubProvider:
                         )
                     before = offset
                     window_start, window_bytes = time.monotonic(), 0
-                    while True:
+                    # Without a chunk size each read yields whatever has arrived, so a
+                    # trickling connection is seen here instead of blocking on a full chunk.
+                    for chunk in response.iter_bytes():
                         if cancelled.is_set():
                             raise DownloadCancelled()
-                        # read1 returns whatever has arrived, so a trickling connection
-                        # is seen here instead of blocking until a full chunk exists.
-                        try:
-                            chunk = response.raw.read1(READ_BYTES, decode_content=True)
-                        except TransportError as exc:
-                            raise requests.ConnectionError(str(exc)) from exc
-                        if not chunk:
-                            break
                         if offset + len(chunk) > end + 1:
                             raise HubError("Download exceeded the expected file size.")
                         stream.write(chunk)

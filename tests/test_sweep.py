@@ -3,8 +3,8 @@
 import json
 from types import SimpleNamespace
 
+import httpx2
 import pytest
-import requests
 import torch
 from safetensors.torch import save_file
 from test_hub import contents_for, info_for
@@ -323,7 +323,7 @@ def test_dropped_transfers_and_an_unreachable_hub_are_retried(
     def flaky_lookup(repo, **kwargs):
         if failures["lookup"]:
             failures["lookup"] -= 1
-            raise requests.ConnectionError("connection reset")
+            raise httpx2.ConnectError("connection reset")
         return lookup(repo, **kwargs)
 
     def flaky_transfer(repo, revision, item, partial, report, cancelled):
@@ -331,7 +331,7 @@ def test_dropped_transfers_and_an_unreachable_hub_are_retried(
             failures["transfer"] -= 1
             partial.write_bytes(repos[repo][item["name"]][:100])
             report(100)
-            raise requests.ConnectionError("connection reset")
+            raise httpx2.ConnectError("connection reset")
         complete(repo, revision, item, partial, report, cancelled)
 
     provider.api = SimpleNamespace(model_info=flaky_lookup)

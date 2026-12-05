@@ -5,9 +5,10 @@ uvicorn==0.54.0
 numpy==2.5.5
 safetensors==0.8.0
 torch==2.15.0
-transformers==4.57.6
-huggingface-hub==0.36.2
-requests==2.34.2
+transformers==5.26.0
+huggingface-hub==2.6.0
+# The HTTP client huggingface-hub is built on; the downloader streams through it.
+httpx2==2.18.0
 Jinja2==3.1.6
 python-multipart==0.0.34
 gguf==0.19.0

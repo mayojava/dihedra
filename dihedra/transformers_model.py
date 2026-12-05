@@ -93,12 +93,34 @@ def activation_hook(index, capture):
     return hook
 
 
+# Layer kinds that keep a running state instead of attending over earlier tokens,
+# and so return no attention map.
+NO_ATTENTION_MAP = {"linear_attention", "conv", "moe", "mlp"}
+
+
+def attention_blocks(model, count):
+    """Indices of the blocks that return an attention map.
+
+    Hybrid architectures (Qwen 3.5, Qwen 4) mix in blocks that have none. The model's
+    configuration lists each block's kind; record_attention checks the result against
+    what the forward pass returns.
+    """
+    kinds = getattr(model.config.get_text_config(decoder=True), "layer_types", None)
+    if not kinds or len(kinds) != count:
+        return list(range(count))
+    return [index for index, kind in enumerate(kinds) if kind not in NO_ATTENTION_MAP]
+
+
 def open_attention_writer(request, prompt_tokens, layers, heads):
     """Reject an over-budget capture before any forward pass, then open the writer."""
+    if not layers:
+        raise ValueError(
+            "None of this model's blocks returns attention. Turn off Capture attention."
+        )
     estimated = attention_budget(
         prompt_tokens,
         request["max_new_tokens"],
-        layers,
+        len(layers),
         heads,
         max_tokens=request["attention_context_length"],
         max_bytes=request["attention_max_bytes"],
@@ -106,7 +128,7 @@ def open_attention_writer(request, prompt_tokens, layers, heads):
     writer = AttentionWriter(
         request["attention_directory"],
         "Transformers eager attention · actual floating-point execution",
-        range(layers),
+        layers,
         heads,
         max_tokens=request["attention_context_length"],
         max_bytes=request["attention_max_bytes"],
@@ -120,11 +142,17 @@ def record_attention(writer, result, step, context, tokenizer):
         raise ValueError(
             "The selected attention backend did not return real attention probabilities."
         )
+    if len(result.attentions) != len(writer.layers):
+        raise ValueError(
+            f"This model returned attention for {len(result.attentions)} blocks where "
+            f"{len(writer.layers)} were expected, so the maps cannot be matched to their "
+            "blocks. Turn off Capture attention."
+        )
     return writer.record(
         step,
         {
-            i: a[0].detach().float().cpu().numpy()
-            for i, a in enumerate(result.attentions)
+            layer: a[0].detach().float().cpu().numpy()
+            for layer, a in zip(writer.layers, result.attentions, strict=True)
         },
         context,
         [tokenizer.decode([i], skip_special_tokens=False) for i in context],
@@ -180,6 +208,9 @@ class TransformersModel:
             local_files_only=True,
             trust_remote_code=False,
             use_safetensors=True,
+            # Transformers 5 otherwise fetches compiled kernels from the Hub while loading.
+            # Nothing is downloaded or run here beyond what the download manager verified.
+            use_kernels=False,
             dtype=dtype,
             **(
                 {"attn_implementation": "eager"} if request["capture_attention"] else {}
@@ -233,7 +264,8 @@ class TransformersModel:
             if token_types is not None:
                 token_types = token_types.to(device)
             prompt_ids = input_ids[0].tolist()
-            limit = context_window(model.config.to_dict(), request["context_length"])
+            config = normalized_config(model.config.to_dict())
+            limit = context_window(config, request["context_length"])
             if request["capture_attention"]:
                 limit = min(limit, request["attention_context_length"])
             if len(prompt_ids) + request["max_new_tokens"] > limit:
@@ -241,12 +273,14 @@ class TransformersModel:
                     f"Prompt plus generation exceeds the {limit}-token context budget."
                 )
             layers = transformer_blocks(model)
-            config = normalized_config(model.config.to_dict())
             attention_writer = None
             estimated_attention_bytes = None
             if request["capture_attention"]:
                 attention_writer, estimated_attention_bytes = open_attention_writer(
-                    request, len(prompt_ids), len(layers), config["num_attention_heads"]
+                    request,
+                    len(prompt_ids),
+                    attention_blocks(model, len(layers)),
+                    config["num_attention_heads"],
                 )
             captured = {}
             for layer in request["trace_layers"]:
@@ -285,22 +319,32 @@ class TransformersModel:
                         reason = "cancelled"
                         break
                     captured.clear()
-                    forward = {
-                        "input_ids": input_ids,
-                        "attention_mask": mask,
-                        "use_cache": True,
-                        "return_dict": True,
-                    }
-                    if token_types is not None:
-                        forward["token_type_ids"] = token_types[
-                            :, -input_ids.shape[1] :
-                        ]
-                    if past is not None:
-                        forward["past_key_values"] = past
+                    extra = (
+                        {} if token_types is None else {"token_type_ids": token_types}
+                    )
+                    if past is None:
+                        # The prompt, or everything so far for a model that keeps no cache.
+                        forward = {
+                            "input_ids": input_ids,
+                            "attention_mask": mask,
+                            "use_cache": True,
+                            **extra,
+                        }
+                    else:
+                        # What goes with a cache differs by architecture (Mamba takes no
+                        # mask), so the library prepares these steps as generate() does.
+                        forward = model.prepare_inputs_for_generation(
+                            input_ids,
+                            next_sequence_length=1,
+                            cache=past,
+                            attention_mask=mask,
+                            use_cache=True,
+                            **extra,
+                        )
                     if attention_writer:
                         forward["output_attentions"] = True
-                    result = model(**forward)
-                    past = getattr(result, "past_key_values", None)
+                    result = model(**forward, return_dict=True)
+                    past = getattr(result, "cache", None)
                     if attention_writer:
                         frame = record_attention(
                             attention_writer,
@@ -346,9 +390,7 @@ class TransformersModel:
                         reason = "eos"
                         break
                     input_ids = torch.tensor(
-                        [[next_id]] if past is not None else [prompt_ids + generated],
-                        dtype=torch.long,
-                        device=device,
+                        [prompt_ids + generated], dtype=torch.long, device=device
                     )
                     if token_types is not None:
                         token_types = torch.cat(

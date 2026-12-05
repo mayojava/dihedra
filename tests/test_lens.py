@@ -83,7 +83,11 @@ def test_every_capture_family_reproduces_its_own_output(family):
             projected = torch.tanh(projected / cap) * cap
         earlier = projected.softmax(-1)
     lens.close()
-    assert not any(block._forward_hooks for block in blocks)
+    # Closed, the lens keeps nothing from later forward passes. (Transformers leaves
+    # hooks of its own on the blocks, so counting hooks would not show this.)
+    with torch.inference_mode():
+        model(input_ids=PROMPT)
+    assert lens.hooks == [] and lens.states == {}
     assert [row["layer"] for row in rows] == list(range(len(blocks)))
 
     last = rows[-1]

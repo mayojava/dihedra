@@ -1,6 +1,7 @@
 """Hub layout selection, authenticated API boundaries, and real streamed file transfers."""
 
 import hashlib
+import inspect
 import json
 import re
 import threading
@@ -10,9 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx2
+import huggingface_hub
 import pytest
 from fastapi.testclient import TestClient
-from huggingface_hub import ModelCardData, ModelInfo
+from huggingface_hub import HfApi, ModelCardData, ModelInfo
+from huggingface_hub.errors import HfHubHTTPError, LocalEntryNotFoundError
 
 from dihedra.app import create_app
 from dihedra.catalog import Catalog
@@ -21,8 +25,11 @@ from dihedra.hub import (
     HubDownloads,
     HubError,
     HubProvider,
+    TransferInterrupted,
     file_record,
+    hub_error,
     safe_file,
+    transient,
 )
 
 SHA = "a" * 40
@@ -959,6 +966,95 @@ def test_search_shows_every_kind_of_model_with_a_fit_for_this_machine(
     plain = provider.search("chat")["items"]
     assert [item["repo_id"] for item in plain] == [m.id for m in listing()]
     assert all(item["fit"] is None for item in plain)
+
+
+def test_hub_requests_use_only_arguments_the_installed_library_accepts(
+    tmp_path, tiny_qwen, monkeypatch
+):
+    """The other tests replace the Hub client, so only this one sees its real signatures."""
+    import dihedra.hub as hub
+
+    on_machine(monkeypatch)
+    contents = contents_for(tiny_qwen[0])
+    calls = []
+
+    def checked(real, result):
+        def call(*args, **kwargs):
+            inspect.signature(real).bind(*args, **kwargs)
+            calls.append(real.__name__)
+            return result(*args, **kwargs)
+
+        return call
+
+    def cached(repo, name, **kwargs):
+        path = tmp_path / name
+        path.write_bytes(contents[name])
+        return str(path)
+
+    api = HfApi()
+    provider = HubProvider(tmp_path)
+    provider.api = SimpleNamespace(
+        model_info=checked(api.model_info, lambda *a, **k: info_for(contents)),
+        list_models=checked(api.list_models, lambda **k: []),
+    )
+    monkeypatch.setattr(
+        hub, "hf_hub_download", checked(huggingface_hub.hf_hub_download, cached)
+    )
+    for sort in ("downloads", "lastModified"):
+        assert provider.search("chat", sort=sort)["items"] == []
+    assert provider.search("example/tiny-model")["items"][0]["repo_id"]
+    assert provider.details("example/tiny-model")["variants"][0]["downloadable"]
+    # Both listings of a search are checked: a rejected size listing fails silently.
+    assert calls.count("list_models") == 4 and calls.count("model_info") == 2
+    assert "hf_hub_download" in calls
+
+    with file_server(contents) as (base, _):
+        url = base + "/config.json"
+        metadata = SimpleNamespace(
+            size=len(contents["config.json"]), commit_hash=SHA, location=url
+        )
+        monkeypatch.setattr(
+            huggingface_hub,
+            "get_hf_file_metadata",
+            checked(huggingface_hub.get_hf_file_metadata, lambda *a, **k: metadata),
+        )
+        item = next(
+            file_record(s)
+            for s in info_for(contents).siblings
+            if s.rfilename == "config.json"
+        )
+        partial = tmp_path / "config.partial"
+        provider.transfer(
+            "example/tiny-model", SHA, item, partial, lambda _: None, threading.Event()
+        )
+    assert partial.read_bytes() == contents["config.json"]
+    assert "get_hf_file_metadata" in calls
+
+
+def test_network_failures_resume_and_are_reported_as_an_unreachable_hub():
+    def answered(status):
+        request = httpx2.Request("GET", "https://huggingface.co/example")
+        response = httpx2.Response(status, request=request)
+        return HfHubHTTPError(f"{status} error", response=response)
+
+    dropped = [
+        httpx2.ConnectError("refused"),
+        httpx2.ReadTimeout("no bytes"),
+        httpx2.RemoteProtocolError("peer closed connection"),
+        TransferInterrupted("stalled"),
+        answered(503),
+        answered(429),
+    ]
+    assert all(transient(exc) for exc in dropped)
+    assert not any(
+        transient(exc) for exc in (answered(403), answered(404), OSError("disk full"))
+    )
+    assert all(hub_error(exc) == UNREACHABLE for exc in dropped[:3] + [answered(503)])
+    # The Hub's own errors are also OSErrors; they must not be blamed on the disk.
+    assert hub_error(LocalEntryNotFoundError("offline")) == UNREACHABLE
+    assert "access denied" in hub_error(answered(403))
+    assert "rate limit" in hub_error(answered(429))
+    assert "free disk space" in hub_error(OSError("disk full"))
 
 
 def test_details_size_each_checkpoint_for_this_machine(

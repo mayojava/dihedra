@@ -37,6 +37,8 @@ BLOCK_PATHS = (
     "transformer.blocks",
     "transformer.layers",
     "backbone.layers",
+    # Image-and-text classes keep their language model one level down.
+    "model.language_model.layers",
 )
 
 
@@ -49,6 +51,13 @@ def causal_model_types():
 
 def normalized_config(raw):
     config = dict(raw)
+    # A checkpoint that also takes images or audio keeps its language model's settings
+    # in a nested section. Text generation runs on that part, so read them from there.
+    nested = config.get("text_config")
+    if isinstance(nested, dict):
+        for name, value in nested.items():
+            if config.get(name) is None:
+                config[name] = value
     aliases = {
         "hidden_size": ("n_embd", "d_model"),
         "num_hidden_layers": ("n_layer", "n_layers", "num_layers"),

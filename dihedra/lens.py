@@ -12,8 +12,15 @@ import torch
 
 from .models import block_path
 
-# Names the final normalization goes by, next to the list of blocks.
-FINAL_NORMS = ("norm", "ln_f", "final_layer_norm", "final_layernorm")
+# Names the step between the last block and the output head goes by, next to the list
+# of blocks: a final normalization, or the mixer that narrows Qwen 4's widened stream.
+FINAL_NORMS = (
+    "norm",
+    "ln_f",
+    "final_layer_norm",
+    "final_layernorm",
+    "hyper_connection_mixer",
+)
 TOP = 3
 # How far the last block's reading may sit from the real logits, relative to their scale.
 TOLERANCE = 1e-3
@@ -71,7 +78,14 @@ class LensCapture:
         """One record per block: its top guesses, and where the produced token stood."""
         states = torch.stack([self.states[i] for i in range(len(self.hooks))])
         self.states.clear()
-        projected = self.head(self.norm(states)).float()
+        try:
+            projected = self.head(self.norm(states)).float()
+        except (RuntimeError, ValueError) as exc:
+            raise ValueError(
+                "The logit lens cannot read this architecture: what its blocks pass on "
+                "does not fit its output head. Turn off Capture logit lens to generate "
+                "without it."
+            ) from exc
         if self.softcap:
             projected = torch.tanh(projected / self.softcap) * self.softcap
         if not torch.isfinite(projected).all():

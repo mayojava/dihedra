@@ -145,8 +145,10 @@ def test_unknown_model_can_be_inspected_without_being_advertised_as_runnable(
 
 
 def test_sentencepiece_folder_generates_without_tokenizer_json(tmp_path):
+    import shutil
+
     import sentencepiece as spm
-    from transformers import LlamaConfig, LlamaForCausalLM, LlamaTokenizer
+    from transformers import AutoTokenizer, LlamaConfig, LlamaForCausalLM
 
     corpus = tmp_path / "corpus.txt"
     corpus.write_text("Hello world. This is a local model. Paris is a capital.\n" * 50)
@@ -157,19 +159,23 @@ def test_sentencepiece_folder_generates_without_tokenizer_json(tmp_path):
         hard_vocab_limit=False,
         minloglevel=2,
     )
-    tokenizer = LlamaTokenizer(vocab_file=str(tmp_path / "tokens.model"))
+    # The folder holds the SentencePiece model and nothing else for its tokenizer.
     folder = tmp_path / "sentencepiece-llama"
-    tokenizer.save_pretrained(folder)
+    folder.mkdir()
+    shutil.copy(tmp_path / "tokens.model", folder / "tokenizer.model")
+    settings = dict(
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        max_position_embeddings=128,
+    )
+    LlamaConfig(**settings).save_pretrained(folder)
+    tokenizer = AutoTokenizer.from_pretrained(folder, local_files_only=True)
+    assert len(tokenizer("Hello world")["input_ids"]) > 1
     reference = LlamaForCausalLM(
-        LlamaConfig(
-            vocab_size=len(tokenizer),
-            hidden_size=32,
-            intermediate_size=64,
-            num_hidden_layers=1,
-            num_attention_heads=2,
-            num_key_value_heads=1,
-            max_position_embeddings=128,
-        )
+        LlamaConfig(vocab_size=len(tokenizer), **settings)
     ).eval()
     reference.save_pretrained(folder)
     assert not (folder / "tokenizer.json").exists()
