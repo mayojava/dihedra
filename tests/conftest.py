@@ -85,7 +85,8 @@ def tiny_qwen(tmp_path):
     return folder, model.eval(), tokenizer
 
 
-def write_gguf(path, model, architecture="qwen2"):
+def write_gguf(path, model, architecture="qwen2", split_max_tensors=0):
+    """Write a quantized GGUF; with split_max_tensors, as numbered parts beside `path`."""
     import copy
     import re
 
@@ -93,7 +94,7 @@ def write_gguf(path, model, architecture="qwen2"):
 
     from dihedra.gguf_reader import ROLE_NAMES
 
-    writer = gguf.GGUFWriter(path, architecture)
+    writer = gguf.GGUFWriter(path, architecture, split_max_tensors=split_max_tensors)
     config = model.config
     writer.add_name("tiny-qwen-q4")
     writer.add_context_length(config.max_position_embeddings)

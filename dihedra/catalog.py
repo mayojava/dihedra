@@ -81,12 +81,15 @@ class Catalog:
         if path.is_file() and path.suffix.lower() == ".gguf":
             return self.register_gguf(path, provenance=provenance)
         if path.is_dir() and not list(path.glob("*.safetensors")):
-            ggufs = sorted(path.glob("*.gguf"))
+            from .gguf_reader import checkpoints
+
+            # The parts of one split checkpoint count as a single choice.
+            ggufs = checkpoints(file.resolve() for file in path.glob("*.gguf"))
             if len(ggufs) == 1:
-                return self.register_gguf(ggufs[0].resolve(), provenance=provenance)
+                return self.register_gguf(ggufs[0], provenance=provenance)
             if len(ggufs) > 1:
                 raise ModelError(
-                    "This folder contains several GGUF files. Choose the specific quantization file to open."
+                    "This folder contains several GGUF checkpoints. Choose the specific quantization file to open."
                 )
         root = path if path.is_dir() else path.parent
         if path.is_file() and path.suffix != ".safetensors":
@@ -273,30 +276,39 @@ class Catalog:
         return record
 
     def register_gguf(self, path, *, provenance=None):
-        from .gguf_reader import inspect_gguf
+        """Open a GGUF checkpoint from any of its parts; llama.cpp loads it from the first."""
+        from .gguf_reader import checkpoint_name, inspect_gguf, split_parts
 
+        def stats():
+            return [
+                (s.st_ino, s.st_size, s.st_mtime_ns)
+                for s in (part.stat() for part in split_parts(path) if part.exists())
+            ]
+
+        path = split_parts(path)[0]
         with self.lock, self.connect() as db:
             existing = db.execute(
                 "SELECT id, record FROM models WHERE source=?", (str(path),)
             ).fetchone()
             model_id = existing["id"] if existing else uuid.uuid4().hex
             try:
-                before = path.stat()
-                config, tensors, metadata, config_hash = inspect_gguf(path, model_id)
-                after = path.stat()
-                if (before.st_ino, before.st_size, before.st_mtime_ns) != (
-                    after.st_ino,
-                    after.st_size,
-                    after.st_mtime_ns,
-                ):
+                before = stats()
+                config, tensors, metadata, config_hash, parts = inspect_gguf(
+                    path, model_id
+                )
+                if before != stats():
                     raise ValueError(
                         "The GGUF changed while it was being indexed. Reopen it after writing has finished."
                     )
             except Exception as exc:
                 raise ModelError(f"Cannot read GGUF: {exc}") from exc
-            stat = path.stat()
             files = [
-                {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+                {
+                    "path": str(part),
+                    "size": part.stat().st_size,
+                    "mtime_ns": part.stat().st_mtime_ns,
+                }
+                for part in parts
             ]
             reasons = []
             if not metadata["tokenizer"]:
@@ -305,7 +317,7 @@ class Catalog:
                 reasons.append("This GGUF is missing its tokenizer merge table.")
             record = {
                 "id": model_id,
-                "name": path.stem,
+                "name": checkpoint_name(path),
                 "source": str(path),
                 "directory": str(path.parent),
                 "format": "gguf",
@@ -314,7 +326,7 @@ class Catalog:
                 "config": config,
                 "tensor_count": len(tensors),
                 "parameters": sum(t["numel"] for t in tensors),
-                "storage_bytes": stat.st_size,
+                "storage_bytes": sum(file["size"] for file in files),
                 "dtypes": sorted({t["dtype"] for t in tensors}),
                 "layers": sorted(
                     {t["layer"] for t in tensors if t["layer"] is not None}

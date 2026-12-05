@@ -29,6 +29,8 @@ def register(app, *, catalog, data):
 
     @app.post("/api/models/upload")
     async def upload(files: Annotated[list[UploadFile], File()]):
+        from ..gguf_reader import checkpoints
+
         folder = data / "imports" / uuid.uuid4().hex
         folder.mkdir(parents=True)
         try:
@@ -64,10 +66,12 @@ def register(app, *, catalog, data):
                     while chunk := await file.read(1024 * 1024):
                         stream.write(chunk)
                 paths.append(target)
-            ggufs = [p for p in paths if p.suffix.lower() == ".gguf"]
+            ggufs = checkpoints(p for p in paths if p.suffix.lower() == ".gguf")
             if ggufs:
                 if len(ggufs) != 1:
-                    raise ModelError("Choose one GGUF file at a time.")
+                    raise ModelError(
+                        "Choose one GGUF checkpoint at a time. The parts of a split checkpoint can be uploaded together."
+                    )
                 return await asyncio.to_thread(catalog.register, str(ggufs[0]))
             directories = [p.parent for p in paths if p.suffix == ".safetensors"]
             if not directories or len(set(directories)) != 1:
