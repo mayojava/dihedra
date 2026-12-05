@@ -15,6 +15,7 @@ from .catalog import Catalog, ModelError
 from .config import env
 from .hub import HubDownloads
 from .inference import InferenceManager
+from .quantizer import Quantizer
 from .routes import hub as hub_routes
 from .routes import models, runs, system
 
@@ -29,12 +30,14 @@ def create_app(data_dir=None):
     catalog = Catalog(data)
     manager = InferenceManager(catalog)
     hub = HubDownloads(catalog)
+    quantizer = Quantizer(catalog)
     token = secrets.token_urlsafe(32)
 
     @asynccontextmanager
     async def lifespan(app):
         yield
         hub.close()
+        quantizer.close()
         manager.close()
 
     app = FastAPI(title="Dihedra", version="0.1.0", lifespan=lifespan)
@@ -94,7 +97,7 @@ def create_app(data_dir=None):
         static=STATIC,
         project_root=PROJECT_ROOT,
     )
-    models.register(app, catalog=catalog, data=data)
+    models.register(app, catalog=catalog, data=data, quantizer=quantizer)
     hub_routes.register(app, catalog=catalog, hub=hub, data=data)
     runs.register(app, catalog=catalog, manager=manager, data=data)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

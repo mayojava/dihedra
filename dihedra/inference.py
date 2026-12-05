@@ -10,6 +10,7 @@ import time
 import uuid
 
 from .config import generation_defaults
+from .quantization import FORMATS
 
 TERMINAL = {"completed", "cancelled", "failed", "interrupted"}
 
@@ -240,6 +241,14 @@ class InferenceManager:
             raise ValueError(capabilities["activations_reason"])
         if settings.get("capture_lens") and not capabilities["lens"]:
             raise ValueError(capabilities["lens_reason"])
+        if settings.get("compare_quantized"):
+            if settings["compare_quantized"] not in FORMATS:
+                raise ValueError("Choose one of the listed quantization formats.")
+            if model.get("format") == "gguf":
+                raise ValueError(
+                    "Comparing with a quantized copy rounds a Safetensors model's "
+                    "weights in memory. Open the Safetensors original to use it."
+                )
 
         if model.get("format") != "gguf" and (
             hashlib.sha256(

@@ -23,6 +23,19 @@ class Region(StrictModel):
     prefix: list[int] = Field(default_factory=list, max_length=16)
 
 
+class QuantizePreview(StrictModel):
+    format: str
+    row: int = Field(default=0, ge=0)
+    col: int = Field(default=0, ge=0)
+    prefix: list[int] = Field(default_factory=list, max_length=16)
+    # False returns only the selected block, without scanning the tensor again.
+    summary: bool = True
+
+
+class QuantizeRequest(StrictModel):
+    target: str
+
+
 class Analysis(StrictModel):
     top_k: int = Field(default=10, ge=1, le=20)
     prefix: list[int] = Field(default_factory=list, max_length=16)
@@ -43,6 +56,8 @@ class RunRequest(StrictModel):
     trace_layers: list[int] = Field(default_factory=list, max_length=8)
     capture_attention: bool = False
     capture_lens: bool = False
+    # A quantization lab format: read the response again with weights rounded to it.
+    compare_quantized: str | None = None
 
 
 class Comparison(StrictModel):

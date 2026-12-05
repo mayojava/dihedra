@@ -1,5 +1,11 @@
 export type View =
-  "explore" | "playground" | "lens" | "attention" | "compare" | "query";
+  | "explore"
+  | "playground"
+  | "lens"
+  | "drift"
+  | "attention"
+  | "compare"
+  | "query";
 export type Device = "auto" | "cpu" | "metal" | "mps" | "cuda";
 export interface Model {
   id: string;
@@ -48,6 +54,77 @@ export interface Tensor {
   rows: number;
   cols: number;
   quantized?: boolean;
+}
+export interface QuantFormat {
+  id: string;
+  block: number;
+  bits_per_weight: number;
+  levels: number | null;
+  shared_minimum: boolean;
+  how: string;
+}
+export interface QuantBlock {
+  row: number;
+  start: number;
+  length: number;
+  selected: number;
+  values: number[];
+  restored: number[];
+  scale: number | null;
+  minimum: number | null;
+  grid: number[] | null;
+  codes: number[] | null;
+}
+export interface QuantPreview {
+  format: QuantFormat;
+  scope: string;
+  requantized: boolean;
+  elements: number;
+  stored_bits_per_weight: number | null;
+  applies: boolean;
+  reason: string | null;
+  note: string | null;
+  bytes?: number;
+  error?: {
+    rms: number;
+    mean_abs: number;
+    max_abs: number;
+    relative: number | null;
+    signal_to_noise_db: number | null;
+    changed: number;
+  };
+  histogram?: { limit: number; counts: number[] };
+  worst_block?: { row: number; col: number };
+  block?: QuantBlock;
+}
+export interface QuantizeTarget {
+  id: string;
+  bits_per_weight: number;
+  about: string;
+  estimated_bytes: number;
+  needs: HubNeeds;
+  fit: HubFit;
+  same: boolean;
+}
+export interface QuantizeOptions {
+  available: boolean;
+  reason: string | null;
+  targets: QuantizeTarget[];
+  source?: { quantization: string; bytes: number; full_precision: boolean };
+  note?: string | null;
+  disk_free_bytes?: number | null;
+  tool?: string;
+}
+export interface QuantizeJob {
+  id: string;
+  model_id: string;
+  source_name: string;
+  target: string;
+  status: "running" | "cancelling" | "completed" | "failed" | "cancelled";
+  estimated_bytes: number;
+  written_bytes: number;
+  error: string | null;
+  result_model_id: string | null;
 }
 export interface TensorPage {
   items: Tensor[];
@@ -171,6 +248,8 @@ export interface Generation {
   capture_attention: boolean;
   /** Absent on runs saved before the logit lens existed. */
   capture_lens?: boolean;
+  /** A quantization lab format, or absent when no copy was compared. */
+  compare_quantized?: string | null;
 }
 export interface Candidate {
   id: number;
@@ -200,8 +279,55 @@ export interface TokenEvent {
   activations: { layer: number; rms: number; mean: number }[];
   lens?: LensRow[];
 }
+export interface DriftToken {
+  position: number;
+  id: number;
+  text: string;
+  original: DriftReading;
+  quantized: DriftReading;
+  agrees: boolean;
+  divergence_bits: number;
+  drift: number[];
+  lens:
+    | {
+        layer: number;
+        original: { id: number; text: string };
+        quantized: { id: number; text: string };
+        same: boolean;
+      }[]
+    | null;
+}
+export interface DriftReading {
+  top: { id: number; text: string };
+  top_probability: number;
+  probability: number;
+}
+export interface DriftEvent {
+  type: "drift";
+  seq: number;
+  run_id: string;
+  quantization: {
+    format: string;
+    tensors_quantized: number;
+    tensors_kept: number;
+    weights_quantized: number;
+    weights: number;
+    bits_per_weight: number;
+    stored_bits_per_weight: number;
+  };
+  blocks: number;
+  tokens: DriftToken[];
+  agreement: number;
+  mean_divergence_bits: number;
+  max_divergence_bits: number;
+  drift_by_block: number[];
+  lens_available: boolean;
+  lens_reason: string | null;
+  method: string;
+}
 export type RunEvent =
   | TokenEvent
+  | DriftEvent
   | {
       type: "status";
       seq: number;

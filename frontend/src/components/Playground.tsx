@@ -33,6 +33,7 @@ export function Playground() {
     trace_layers: [],
     capture_attention: true,
     capture_lens: true,
+    compare_quantized: "",
   });
   const [capture, setCapture] = useState(true),
     [historyLoading, setHistoryLoading] = useState(false);
@@ -371,6 +372,37 @@ export function Playground() {
               ? "Reads every block’s output as a next-token prediction. Each token takes one extra pass through the output layer per block."
               : model?.capabilities.lens_reason}
           </p>
+          <label
+            style={{ display: "grid", gap: 4, marginTop: 12, fontSize: 12 }}
+          >
+            Compare with a quantized copy
+            <select
+              id="compare-quantized"
+              value={
+                model?.format === "safetensors"
+                  ? form.compare_quantized || ""
+                  : ""
+              }
+              disabled={model?.format !== "safetensors"}
+              onChange={(e) => update("compare_quantized", e.target.value)}
+            >
+              <option value="">Off</option>
+              {["Q8_0", "Q5_1", "Q5_0", "Q4_1", "Q4_0"].map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p
+            className="la-small la-muted"
+            id="compare-note"
+            style={{ margin: "6px 0 0" }}
+          >
+            {model?.format === "safetensors"
+              ? "After generating, reads the response again with the weights rounded in memory and shows what moved under Quantized. The next run loads the model again."
+              : "Needs a Safetensors model: its weights are rounded in memory."}
+          </p>
           <p className="la-small la-muted" id="context-budget">
             This run can use {n(effectiveContext)} tokens for prompt and output
             combined.
@@ -392,6 +424,10 @@ export function Playground() {
                     capture_lens: Boolean(
                       form.capture_lens && model.capabilities.lens,
                     ),
+                    compare_quantized:
+                      (model.format === "safetensors" &&
+                        form.compare_quantized) ||
+                      null,
                     trace_layers:
                       capture &&
                       model.capabilities.activations &&

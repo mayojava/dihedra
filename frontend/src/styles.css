@@ -2305,3 +2305,326 @@ body > div {
     --la-lens-row: 44px;
   }
 }
+
+/* Quantization lab: one tensor rounded to fewer bits, below the explorer. */
+#dihedra-app .la-quant {
+  margin-top: 22px;
+  padding: 20px 22px;
+  background: var(--la-paper);
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  min-width: 0;
+}
+#dihedra-app .la-quant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 14px 24px;
+}
+#dihedra-app .la-quant-head h3 {
+  margin: 4px 0 4px;
+  font-size: 17px;
+}
+#dihedra-app .la-quant-head p {
+  margin: 0;
+  max-width: 62ch;
+}
+#dihedra-app .la-quant-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+#dihedra-app .la-quant-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-quant-how {
+  margin: 14px 0 0;
+  font-size: 13px;
+  max-width: 78ch;
+}
+#dihedra-app .la-quant-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 16px 0 10px;
+}
+#dihedra-app .la-quant-tiles > div {
+  background: var(--la-soft);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+#dihedra-app .la-quant-tiles span,
+#dihedra-app .la-quant-tiles small {
+  font-size: 11px;
+  color: var(--la-muted);
+}
+#dihedra-app .la-quant-tiles strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-quant-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 24px;
+  margin-top: 14px;
+}
+#dihedra-app .la-quant-grid > div {
+  min-width: 0;
+}
+#dihedra-app .la-quant-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 8px 0 6px;
+  background: var(--la-bg);
+  border: 1px solid var(--la-line);
+  border-radius: 8px;
+}
+#dihedra-app .la-quant-level {
+  stroke: var(--la-line);
+  stroke-width: 1;
+}
+#dihedra-app .la-quant-zero {
+  stroke: var(--la-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+#dihedra-app .la-quant-move {
+  stroke: var(--la-positive);
+  stroke-width: 1.4;
+}
+#dihedra-app .la-quant-before {
+  fill: var(--la-bg);
+  stroke: var(--la-ink);
+  stroke-width: 1.2;
+}
+#dihedra-app .la-quant-after {
+  fill: var(--la-accent);
+}
+#dihedra-app .la-quant-chart g[data-selected] .la-quant-before,
+#dihedra-app .la-quant-chart g[data-selected] .la-quant-after {
+  stroke: var(--la-positive);
+  stroke-width: 2.4;
+}
+#dihedra-app .la-quant-key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin: 0 5px 0 0;
+  vertical-align: -1px;
+}
+#dihedra-app .la-quant-key.before {
+  border: 1.2px solid var(--la-ink);
+}
+#dihedra-app .la-quant-key.after {
+  background: var(--la-accent);
+  margin-left: 12px;
+}
+#dihedra-app .la-quant-hist {
+  height: 110px;
+  gap: 1px;
+  margin-bottom: 4px;
+}
+#dihedra-app .la-quant-axis {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+#dihedra-app .la-quant-table {
+  overflow: auto;
+  max-height: 260px;
+  margin-top: 8px;
+}
+#dihedra-app .la-quant-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#dihedra-app .la-quant-table th,
+#dihedra-app .la-quant-table td {
+  text-align: right;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--la-line);
+}
+#dihedra-app .la-quant-table tr[data-selected] td {
+  background: var(--la-soft);
+  font-weight: 600;
+}
+#dihedra-app .la-quant details {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  #dihedra-app .la-quant-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+#dihedra-app .la-quant-targets {
+  max-height: none;
+  margin-top: 14px;
+}
+#dihedra-app .la-quant-targets th,
+#dihedra-app .la-quant-targets td {
+  text-align: left;
+  padding: 6px 10px;
+  vertical-align: middle;
+}
+#dihedra-app .la-quant-targets td:first-child label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#dihedra-app .la-quant-targets td:nth-child(4) {
+  white-space: nowrap;
+}
+#dihedra-app .la-quant-actions,
+#dihedra-app .la-quant-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+#dihedra-app .la-quant-job {
+  padding: 10px 12px;
+  background: var(--la-soft);
+  border-radius: 9px;
+  font-size: 13px;
+}
+#dihedra-app .la-quant-job[data-status="failed"] {
+  color: var(--la-positive);
+}
+#dihedra-app .la-quant-job progress {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--la-accent);
+}
+
+/* Original against a quantized copy: one response read twice. */
+#dihedra-app .la-drift-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+  margin-top: 18px;
+}
+#dihedra-app .la-drift-main {
+  min-width: 0;
+}
+#dihedra-app .la-drift-grid {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+  margin: 7px 0 8px;
+  overflow-x: auto;
+  padding: 3px 3px 6px;
+  justify-content: start;
+}
+#dihedra-app .la-drift-label {
+  font-size: 10px;
+  color: var(--la-muted);
+  text-align: right;
+  padding-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+#dihedra-app .la-drift-cell {
+  height: 26px;
+  min-width: 34px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+#dihedra-app .la-drift-cell[data-differs]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--la-ink);
+}
+#dihedra-app .la-drift-cell[data-selected],
+#dihedra-app .la-drift-token[data-selected] {
+  outline: 2px solid var(--la-accent);
+  outline-offset: 1px;
+}
+#dihedra-app .la-drift-token {
+  border: 0;
+  background: none;
+  color: var(--la-ink);
+  font-size: 11px;
+  padding: 5px 2px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 34px;
+}
+#dihedra-app .la-drift-token[data-agrees="false"] {
+  text-decoration: line-through;
+  color: var(--la-positive);
+}
+#dihedra-app .la-drift-key {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  vertical-align: -2px;
+  margin-left: 10px;
+  border: 1px solid var(--la-line);
+}
+#dihedra-app .la-drift-key:first-child {
+  margin-left: 0;
+}
+#dihedra-app .la-drift-detail {
+  background: var(--la-paper);
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  align-self: start;
+  min-width: 0;
+}
+#dihedra-app .la-drift-detail h3 {
+  margin: 4px 0 10px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+#dihedra-app .la-drift-detail .la-statline {
+  font-size: 12px;
+}
+#dihedra-app .la-drift-lens {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 14px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#dihedra-app .la-drift-lens th,
+#dihedra-app .la-drift-lens td {
+  text-align: left;
+  padding: 3px 6px 3px 0;
+  border-bottom: 1px solid var(--la-line);
+}
+#dihedra-app .la-drift-lens tr[data-same="false"] td {
+  color: var(--la-positive);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  #dihedra-app .la-drift-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

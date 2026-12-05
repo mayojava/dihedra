@@ -10,10 +10,11 @@ It reads **GGUF** and **Safetensors** checkpoints. Generation uses the installed
 | --- | --- |
 | **Model browser** | Search every kind of model on Hugging Face, see the machine each checkpoint needs and whether it fits yours, then download a GGUF quantization or complete Safetensors checkpoint and open it directly. |
 | **Model Profile** | See architecture, dense/MoE structure, reasoning declarations or template controls, and the evidence behind each label. |
-| **Explore** | Browse layers and tensors, view weight heatmaps and numeric values, inspect individual weights and quantization bytes, and slice higher-rank tensors. |
+| **Explore** | Browse layers and tensors, view weight heatmaps and numeric values, inspect individual weights and quantization bytes, and slice higher-rank tensors. Round any tensor to fewer bits in the quantization lab, and make a smaller GGUF of a whole model. |
 | **Query** | Filter tensors by name, component, layer, and size. Scan for statistics and large absolute values, then jump to their coordinates. |
 | **Playground** | Stream local generation, adjust sampling settings, inspect generated tokens and candidate probabilities, cancel runs, and reopen saved results. |
 | **Lens** | Read every block's best guess for each output token (the logit lens), see where the produced token takes the lead, and jump to that block's attention or weights. |
+| **Quantized** | Read one response with the model and with a copy whose weights are rounded, and see how far the predictions and each block's output moved. |
 | **Attention** | Explore actual attention probabilities by query token, layer, and head. Inspect prefill/decode steps and download captured arrays. |
 | **Compare** | Compare matching checkpoint tensors with shared color scales, difference heatmaps, and numerical delta statistics. |
 
@@ -104,6 +105,14 @@ To watch a prediction form on a Safetensors model:
 3. Select a cell to see that block's top guesses and where the produced token ranked, then follow it to **Attention** or to the block's weights.
 
 This is the logit lens: the model's own final normalization and output head are applied to each block's output at the position that predicts the next token. Only the last block's reading is something the model was trained to produce, so every forward pass checks that it reproduces the model's real logits, and the run stops with an explanation if it does not. Earlier rows show what the output layer can already read at that depth. They are a reading aid, not a causal account of how the answer was computed.
+
+### Quantization
+
+Quantizing stores each weight in fewer bits: a group of weights shares a scale, and each weight becomes a small whole number of steps of it. Dihedra shows this at three levels.
+
+1. **One tensor.** In **Explore**, the quantization lab rounds the selected tensor to a format such as `Q4_0` in memory. It shows the bits per weight, the size before and after, the error, one block of weights before and after on the grid of allowed values, and how far weights moved across the whole tensor. The rounding is done by the gguf library's reference code, so the numbers are what a GGUF file would hold. Nothing is written.
+2. **A whole model.** Below the lab, **Quantize the whole model** makes a smaller GGUF of the open GGUF model with the bundled llama.cpp (`Q8_0` down to `Q2_K`, including `Q4_K_M`). Each choice shows its expected size and whether the result fits this machine. The work runs in its own process, can be stopped, leaves the original untouched, and adds the result to the library. Starting from a 16- or 32-bit file gives the best result; starting from a file that is already quantized is allowed and says what it costs. Safetensors models have to be converted to GGUF elsewhere first.
+3. **Behaviour.** In **Playground**, set **Compare with a quantized copy** to a format and generate with a Safetensors model. After the response, Dihedra reads the same tokens again with the original weights and with the weights rounded in memory, and **Quantized** shows the result: how often both predict the same token, how far the probabilities moved, how far each block's output moved, and, where the logit lens applies, each block's best guess in both. The next run loads the model again, because the rounded weights are discarded.
 
 ## Architecture
 

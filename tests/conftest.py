@@ -91,7 +91,9 @@ def tiny_qwen(tmp_path):
     return folder, model.eval(), tokenizer
 
 
-def write_gguf(path, model, architecture="qwen2", split_max_tensors=0):
+def write_gguf(
+    path, model, architecture="qwen2", split_max_tensors=0, full_precision=False
+):
     """Write a quantized GGUF; with split_max_tensors, as numbered parts beside `path`."""
     import copy
     import re
@@ -112,7 +114,9 @@ def write_gguf(path, model, architecture="qwen2", split_max_tensors=0):
     writer.add_rope_dimension_count(config.hidden_size // config.num_attention_heads)
     writer.add_rope_freq_base(config.rope_parameters["rope_theta"])
     writer.add_layer_norm_rms_eps(config.rms_norm_eps)
-    writer.add_file_type(gguf.LlamaFileType.MOSTLY_Q4_0)
+    writer.add_file_type(
+        gguf.LlamaFileType.ALL_F32 if full_precision else gguf.LlamaFileType.MOSTLY_Q4_0
+    )
     writer.add_tokenizer_model("gpt2")
     writer.add_tokenizer_pre("qwen2")
     tokens = [
@@ -171,7 +175,7 @@ def write_gguf(path, model, architecture="qwen2", split_max_tensors=0):
             )
         qtype = (
             gguf.GGMLQuantizationType.Q4_0
-            if raw.ndim == 2
+            if raw.ndim == 2 and not full_precision
             else gguf.GGMLQuantizationType.F32
         )
         encoded = gguf.quants.quantize(raw, qtype)

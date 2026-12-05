@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
+import { QuantizeLab } from "./QuantizeLab";
+import { QuantizeModel } from "./QuantizeModel";
 import { Play } from "lucide-react";
 import { api, canonical, message, n, signed, val } from "../api";
 import { useDihedra } from "../workspace";
@@ -449,6 +451,8 @@ export function Explore() {
           </button>
         </aside>
       </div>
+      <QuantizeLab tensor={tensor} region={region} jump={jump} />
+      <QuantizeModel model={model} />
     </section>
   );
 }

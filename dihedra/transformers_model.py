@@ -13,6 +13,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .attention import AttentionWriter, attention_budget
 from .config import context_window
+from .drift import compare
 from .lens import METHOD as LENS_METHOD
 from .lens import LensCapture
 from .models import normalized_config, transformer_blocks
@@ -401,6 +402,29 @@ class TransformersModel:
                         dim=1,
                     )
             elapsed = time.perf_counter() - generation_start
+            rounding = request.get("compare_quantized")
+            if rounding and generated and reason != "cancelled":
+                emit(
+                    "status",
+                    status="running",
+                    message=f"Reading the response again with {rounding} weights…",
+                )
+                # The weights are rounded in place, so this copy cannot serve another
+                # run; the next one loads the checkpoint again.
+                self.identity = None
+                emit(
+                    "drift",
+                    **compare(
+                        model,
+                        tokenizer,
+                        layers,
+                        prompt_ids,
+                        generated,
+                        rounding,
+                        device,
+                        {} if token_types is None else {"token_type_ids": token_types},
+                    ),
+                )
             emit(
                 "cancelled" if reason == "cancelled" else "completed",
                 status="cancelled" if reason == "cancelled" else "completed",

@@ -47,7 +47,7 @@ def final_norm(model):
 class LensCapture:
     """Keeps each block's last-position output during a forward pass and reads it back."""
 
-    def __init__(self, model, blocks):
+    def __init__(self, model, blocks, listen=True):
         # A model with no final normalization is read through its head alone. If a
         # normalization exists under a name not known here, the check in read() fails.
         self.norm = final_norm(model) or torch.nn.Identity()
@@ -62,9 +62,11 @@ class LensCapture:
         half = next(model.parameters()).dtype == torch.float16
         self.tolerance = HALF_PRECISION_TOLERANCE if half else TOLERANCE
         self.states = {}
+        self.count = len(blocks)
+        # listen=False reads states the caller supplies instead of hooking the blocks.
         self.hooks = [
             block.register_forward_hook(self.keep(index))
-            for index, block in enumerate(blocks)
+            for index, block in enumerate(blocks if listen else [])
         ]
 
     def keep(self, index):
@@ -76,7 +78,7 @@ class LensCapture:
 
     def read(self, logits, chosen, tokenizer):
         """One record per block: its top guesses, and where the produced token stood."""
-        states = torch.stack([self.states[i] for i in range(len(self.hooks))])
+        states = torch.stack([self.states[i] for i in range(self.count)])
         self.states.clear()
         try:
             projected = self.head(self.norm(states)).float()

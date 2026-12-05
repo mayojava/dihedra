@@ -6,12 +6,14 @@ import {
   Layers,
   MessageSquare,
   Network,
+  Scale,
   Scan,
 } from "lucide-react";
 import { message, n } from "./api";
 import { useDihedra, WorkspaceProvider } from "./workspace";
 import { Explore } from "./components/Explore";
 import { Playground } from "./components/Playground";
+import { Drift } from "./components/Drift";
 import { Lens } from "./components/Lens";
 import { Attention } from "./components/Attention";
 import { Compare } from "./components/Compare";
@@ -30,6 +32,11 @@ const titles: Record<View, [string, string, string]> = {
     "The prompt laboratory",
     "From a prompt to a prediction.",
     "Real local generation, linked to the tensors you inspect.",
+  ],
+  drift: [
+    "Original against quantized",
+    "One answer, read twice.",
+    "The same tokens through the model and through a copy with rounded weights.",
   ],
   lens: [
     "The logit lens",
@@ -56,6 +63,7 @@ const navigation = [
   { view: "explore", label: "Explore", Icon: Scan },
   { view: "playground", label: "Playground", Icon: MessageSquare },
   { view: "lens", label: "Lens", Icon: Layers },
+  { view: "drift", label: "Quantized", Icon: Scale },
   { view: "attention", label: "Attention", Icon: Network },
   { view: "compare", label: "Compare", Icon: GitCompareArrows },
   { view: "query", label: "Query", Icon: Database },
@@ -251,6 +259,7 @@ function Shell() {
             <Explore />
             <Playground />
             <Lens />
+            <Drift />
             <Attention />
             <Compare />
             <Query />

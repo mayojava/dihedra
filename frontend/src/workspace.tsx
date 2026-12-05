@@ -192,6 +192,7 @@ function useWorkspaceState() {
           "explore",
           "playground",
           "lens",
+          "drift",
           "attention",
           "compare",
           "query",

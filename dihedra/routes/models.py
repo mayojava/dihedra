@@ -11,11 +11,19 @@ from typing import Annotated, Literal
 
 from fastapi import File, HTTPException, UploadFile
 
+from .. import quantization
 from ..catalog import ModelError
-from ..schemas import Analysis, Comparison, ImportRequest, Region
+from ..schemas import (
+    Analysis,
+    Comparison,
+    ImportRequest,
+    QuantizePreview,
+    QuantizeRequest,
+    Region,
+)
 
 
-def register(app, *, catalog, data):
+def register(app, *, catalog, data, quantizer):
     @app.get("/api/models")
     def models():
         return catalog.models()
@@ -112,6 +120,32 @@ def register(app, *, catalog, data):
     @app.post("/api/tensors/{tensor_id}/scalar")
     def scalar(tensor_id: str, body: Region):
         return catalog.scalar(tensor_id, body.row, body.col, body.prefix)
+
+    @app.get("/api/quantization/formats")
+    def quantization_formats():
+        return quantization.formats()
+
+    @app.post("/api/tensors/{tensor_id}/quantize")
+    def quantize_tensor(tensor_id: str, body: QuantizePreview):
+        return quantization.preview(
+            catalog, tensor_id, **body.model_dump(exclude={"format"}), name=body.format
+        )
+
+    @app.get("/api/models/{model_id}/quantize")
+    def quantize_options(model_id: str):
+        return quantizer.options(model_id)
+
+    @app.post("/api/models/{model_id}/quantize")
+    def quantize_model(model_id: str, body: QuantizeRequest):
+        return quantizer.start(model_id, body.target)
+
+    @app.get("/api/quantize/jobs")
+    def quantize_jobs():
+        return quantizer.listing()
+
+    @app.post("/api/quantize/jobs/{job_id}/cancel")
+    def cancel_quantize(job_id: str):
+        return quantizer.cancel(job_id)
 
     @app.post("/api/tensors/{tensor_id}/analyze")
     def analyze(tensor_id: str, body: Analysis):

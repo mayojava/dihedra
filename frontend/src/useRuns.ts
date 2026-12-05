@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, message, terminal } from "./api";
-import type { Generation, Run, RunEvent, TokenEvent } from "./types";
+import type {
+  DriftEvent,
+  Generation,
+  Run,
+  RunEvent,
+  TokenEvent,
+} from "./types";
 
 export function useRuns() {
   const [run, setRun] = useState<Run | null>(null);
   const current = useRef<Run | null>(null);
   const [tokens, setTokens] = useState<TokenEvent[]>([]);
   const [tokenIndex, setTokenIndex] = useState(-1);
+  const [drift, setDrift] = useState<DriftEvent | null>(null);
   const [history, setHistory] = useState<Run[]>([]);
   const [status, setStatus] = useState("Ready when you are.");
   const [error, setError] = useState("");
@@ -21,6 +28,7 @@ export function useRuns() {
     setRun(value);
     setTokens([]);
     setTokenIndex(-1);
+    setDrift(null);
     setError(value?.error || "");
     setStatus(value?.status || "No run selected for this model.");
     setAttentionRevision((v) => v + 1);
@@ -57,6 +65,9 @@ export function useRuns() {
             setTokens((previous) => [...previous, data]);
             setTokenIndex(data.position);
             update({ response: data.response });
+            break;
+          case "drift":
+            setDrift(data);
             break;
           case "attention":
             setAttentionRevision((v) => v + 1);
@@ -143,6 +154,7 @@ export function useRuns() {
     run,
     current,
     tokens,
+    drift,
     tokenIndex,
     setTokenIndex,
     history,

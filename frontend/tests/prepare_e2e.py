@@ -1,6 +1,7 @@
 """Small real Safetensors fixtures for browser upload, query and comparison tests."""
 
 import json
+import sys
 from pathlib import Path
 
 import torch
@@ -14,6 +15,8 @@ from transformers import (
     GPTNeoConfig,
     LlamaConfig,
     PreTrainedTokenizerFast,
+    Qwen2Config,
+    Qwen2ForCausalLM,
     Qwen3MoeConfig,
 )
 
@@ -45,6 +48,31 @@ for label, change in [("a", 0), ("b", 2)]:
             }
         )
     )
+# A 32-bit GGUF with rows of 256, wide enough for llama.cpp's K formats.
+# The writer lives with the unit-test fixtures and reads Dihedra's tensor names.
+repository = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(repository), str(repository / "tests")]
+from conftest import write_gguf  # noqa: E402
+
+torch.manual_seed(0)
+write_gguf(
+    root / "fixture-wide-f32.gguf",
+    Qwen2ForCausalLM(
+        Qwen2Config(
+            vocab_size=16,
+            hidden_size=256,
+            intermediate_size=512,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            max_position_embeddings=64,
+            bos_token_id=1,
+            eos_token_id=2,
+            pad_token_id=0,
+        )
+    ).eval(),
+    full_precision=True,
+)
 print("Prepared numerical browser fixtures.")
 
 
